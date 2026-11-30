@@ -2,9 +2,12 @@
 
 ## Objective
 
-Recruit 8–12 adults for exploratory interviews to understand different approaches to personal and shared financial management.
+Recruit 8–12 adults for exploratory interviews about personal and shared financial management.
 
 This is a qualitative exploratory sample, not a statistically representative sample of the global market.
+
+**Interview duration:** 5–8 minutes
+**Recruitment channel:** WhatsApp only
 
 ## Suggested participant distribution
 
@@ -21,35 +24,27 @@ Categories may overlap.
 
 - Aged 18 or above.
 - Currently manages personal money in some form.
-- Willing to discuss financial habits without sharing sensitive account details.
-- Preferably uses different methods of tracking money.
+- Willing to discuss financial habits without sharing sensitive details.
 - Include people who do not currently use finance applications.
+- Recruit participants with different financial habits and experiences.
 
-## Recruitment channels
+## Recruitment approach
 
-- Friends and personal networks.
-- University communities.
-- Professional contacts.
-- Online communities where research participation is permitted.
-- Referrals from existing participants.
+Use WhatsApp for all participant outreach.
 
-Avoid recruiting only people who already agree with the Pebble concept.
+Approach people individually through personal contacts and relevant communities. Do not restrict recruitment to people who already agree with the Pebble concept.
 
-## Suggested invitation
+The interview can be arranged through a mutually convenient format after the participant responds.
 
-Hello!
+## WhatsApp invitation
 
-I'm conducting a short research study for Pebble, a personal finance management project.
+Hey!
 
-I'm looking to understand how people currently track spending, manage budgets and savings, and coordinate shared household expenses.
+I'm doing a small research project for a personal finance app I'm working on, and I'd love to ask you a few quick questions about how you manage your money, track expenses, budgeting and savings.
 
-The conversation will take approximately 20–30 minutes. There is no need to share any private financial information.
+It'll take just 5–8 minutes. There's no preparation needed, and I won't ask for any private financial information.
 
-Participation is voluntary, and responses will be anonymised.
-
-Would you be interested in participating?
-
-Thank you!
+Would you be available sometime this week? I'd really appreciate your help!
 
 ## Consent checklist
 
@@ -59,7 +54,7 @@ Before beginning:
 - Explain that participation is voluntary.
 - Explain that participants may skip questions or stop.
 - Ask permission before recording.
-- Explain how notes will be anonymised and used.
+- Explain how anonymised notes will be used.
 - Obtain explicit agreement before proceeding.
 
 Do not collect passwords, financial statements, account numbers, card details or exact account balances.
@@ -73,19 +68,23 @@ Track participants using anonymous identifiers.
 | P01 | Student | | | |
 | P02 | Student | | | |
 | P03 | Student | | | |
-| P04 | Professional | | | |
+| P04 | Student | | | |
 | P05 | Professional | | | |
-| P06 | Couple/family | | | |
-| P07 | Couple/family | | | |
-| P08 | Shared finances | | | |
+| P06 | Professional | | | |
+| P07 | Professional | | | |
+| P08 | Couple/family | | | |
+| P09 | Couple/family | | | |
+| P10 | Couple/family | | | |
+| P11 | Shared finances | | | |
+| P12 | Shared finances | | | |
 
-Add P09–P12 if required.
+Add or adjust participants as necessary. Categories may overlap.
 
 Keep names and contact details in a separate private location, never in this public repository.
 
 ## Recruitment completion criteria
 
-- 8–12 interviews completed or a reason for a smaller sample documented.
+- 8–12 interviews completed, or a reason for a smaller sample documented.
 - Different participant segments represented.
 - No participant pressured to participate.
 - Consent obtained and documented privately.

@@ -2,13 +2,14 @@
 
 ## Research objective
 
-Understand how individuals and households currently manage money, track expenses, plan budgets, save, and coordinate shared financial responsibilities.
+Understand how individuals manage money, track expenses, budget, save and coordinate shared financial responsibilities.
 
 The goal is to validate or challenge Pebble's product assumptions before finalising the MVP and UX design.
 
-**Interview duration:** 20–30 minutes  
-**Target participants:** Adults aged 18+  
-**Method:** Semi-structured interviews
+**Interview duration:** 5–8 minutes
+**Target participants:** Adults aged 18+
+**Recruitment channel:** WhatsApp
+**Method:** Short semi-structured interview
 
 ## Research hypotheses
 
@@ -24,74 +25,80 @@ H5. Simple, actionable financial insights may be more useful than complicated re
 
 These are hypotheses, not established findings.
 
-## Section A — Background
+## Before the interview
 
-1. Could you briefly describe your current work or study situation?
-2. How do you currently keep track of your money?
-3. What tools do you use for managing your finances?
-4. How frequently do you review your spending?
+- Assign an anonymous participant ID.
+- Explain the purpose of the research.
+- Confirm voluntary participation.
+- Ask permission before recording.
+- Remind participants that no sensitive financial information is required.
 
-## Section B — Current financial behaviour
+## Interview questions
 
-5. Walk me through how you typically track an expense.
-6. What happens when you forget to record a transaction?
-7. How do you know whether you are spending more than planned?
-8. Do you currently use budgets? How do you manage them?
-9. Do you set savings goals? How do you monitor progress?
+Keep questions conversational. Allow approximately one minute per question.
 
-Probes:
-- Could you give me a recent example?
-- What did you do next?
-- What was frustrating about that process?
+### 1. Financial tracking
 
-## Section C — Household and shared finances
+How do you currently keep track of your money?
 
-10. Do you share any financial responsibilities with another person?
-11. How do you currently track shared household expenses?
-12. How do you decide which expenses are personal and which are shared?
-13. Have you experienced confusion or disagreements when tracking shared costs?
-14. What financial information would you prefer to keep private?
+### 2. Daily expenses
 
-If the participant does not manage shared finances, skip this section.
+How do you usually monitor your day-to-day spending?
 
-## Section D — Tools and expectations
+### 3. Budgeting and savings
 
-15. What do you like or dislike about the tools you currently use?
-16. What is the most frustrating part of managing your money?
-17. What would make tracking your finances easier?
-18. Which financial information would you want to see immediately when opening a finance app?
+Do you follow a budget or set savings goals? How do you manage them?
 
-## Section E — Pebble concept exploration
+### 4. Frustrations
 
-Only introduce the concept after understanding the participant's existing behaviour.
+What's the most frustrating part of managing your finances?
 
-Explain:
+### 5. Shared expenses
 
-"Pebble is a proposed personal finance platform where individuals can manage their own money and optionally create or join shared spaces for household finances. Users manually manage wallets, transactions, budgets and savings goals."
+Do you share expenses with anyone? How do you currently manage them?
+
+Skip this question if it is not relevant to the participant.
+
+### 6. Pebble concept exploration
+
+Only introduce the concept after discussing existing behaviour.
+
+Explain briefly:
+
+"Pebble is a proposed personal finance platform where individuals can manage their own money and optionally create or join shared spaces for household finances."
 
 Ask:
 
-19. What is your initial reaction to this concept?
-20. Would separate personal and family spaces make sense in your situation? Why?
-21. What concerns would you have about sharing financial information?
-22. Would manually recording your transactions be acceptable? Under what conditions?
-23. What would make you consider using an application like this?
+"What is your honest first reaction? What seems useful, unnecessary, unclear or concerning?"
 
-Avoid asking leading questions or trying to convince participants that Pebble is useful.
+Avoid trying to convince participants that Pebble is useful.
 
-## Section F — Closing
+## Suggested timing
 
-24. What important aspect of managing money have we not discussed?
-25. Is there anything you would change about the proposed concept?
+| Activity | Duration |
+|---|---:|
+| Introduction and consent | 30 seconds |
+| Questions 1–4 | 3–4 minutes |
+| Question 5 | 1 minute |
+| Concept and reaction | 1–2 minutes |
+| Closing | 30 seconds |
+| Total | 5–8 minutes |
 
-Thank the participant for their time.
+Timing is flexible. Never rush a participant simply to meet the time limit.
 
 ## Interview conduct
 
 - Ask open-ended questions.
 - Do not suggest answers.
-- Encourage real examples of previous behaviour.
-- Avoid asking for account balances, passwords, statements or other sensitive financial information.
-- Let participants skip questions.
-- Obtain consent before recording.
+- Encourage brief real-life examples where possible.
+- Do not request account balances, passwords, statements or sensitive financial information.
+- Let participants skip questions or stop at any time.
+- Obtain permission before recording.
+- Keep notes anonymised.
 - Do not promise features or launch dates.
+
+## Research limitations
+
+Short interviews are useful for exploratory research but provide limited depth.
+
+Treat findings as directional qualitative evidence, not proof of global market demand. Record uncertainties and conduct follow-up research where necessary.
