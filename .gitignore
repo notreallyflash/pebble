@@ -221,3 +221,40 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# ---------------------------------------------------------------
+# Pebble research data
+# Raw questionnaire/interview exports and identifiable participant
+# data must never enter Git. Commit only anonymised, aggregate
+# findings (e.g. docs/research/findings-round-*.md).
+# ---------------------------------------------------------------
+# Private research folders
+docs/research/raw/
+docs/research/private/
+research-private/
+*-Research-Private/
+*-research-private/
+
+# Questionnaire / form exports (lower- or capitalised first letter)
+*[Ss]ubmissions*.csv
+*[Ss]ubmissions*.tsv
+*[Ss]ubmissions*.xls
+*[Ss]ubmissions*.xlsx
+*[Ss]ubmissions*.json
+*[Rr]esponses*.csv
+*[Rr]esponses*.tsv
+*[Rr]esponses*.xls
+*[Rr]esponses*.xlsx
+*[Rr]esponses*.json
+*[Qq]uestionnaire*.csv
+*[Qq]uestionnaire*.xlsx
+*[Ss]urvey*.csv
+*[Ss]urvey*.xlsx
+
+# Participant trackers, consent records and recordings
+*[Pp]articipant-tracker*
+*[Cc]onsent-records*
+docs/research/**/*.mp3
+docs/research/**/*.m4a
+docs/research/**/*.wav
+docs/research/**/*.mp4

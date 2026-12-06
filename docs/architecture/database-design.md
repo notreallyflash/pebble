@@ -1,69 +1,302 @@
 # Database design
 
-**Status:** Conceptual data model. Validate relationships, constraints, and financial invariants before migrations.
+**Status:** Conceptual data model reflecting the approved [technical decisions](technical-decisions.md) (2026-12-06). It is not yet a migration. Table and column names are indicative. The schema is **not locked until the [UX review gate](../design/user-flows.md#ux-review-gate)** has passed; changes the five core flows require are applied here first. The schema will be implemented as **Supabase CLI SQL migrations** in `supabase/migrations/`, the single source of truth for database changes, starting in M4 ([system architecture](system-architecture.md#database-migrations)).
+
+**Platform:** Supabase PostgreSQL. Identity comes from Supabase Auth (`auth.users`).
 
 ## Core entities
 
-| Table | Purpose | Important relationships |
+| Table | Purpose | Key relationships |
 |---|---|---|
-| `profiles` | User profile and preferences | One profile per authenticated user |
-| `spaces` | Personal or family financial context | Created by a user; has members |
-| `space_members` | Membership and role | Links profiles to spaces |
-| `invitations` | Pending/revoked/expired invitations | Belongs to a space; issued by a member |
+| `profiles` | User profile and preferences; kept as an anonymised tombstone after account deletion | `id` equals the Supabase Auth user ID |
+| `spaces` | Personal or family financial context | Created by a profile; has members |
+| `space_members` | Membership, role and membership status | Links profiles to spaces |
+| `invitations` | Family-space invitations | Belongs to a family space; issued by its Owner |
 | `wallets` | Manually managed money containers | Belongs to one space |
-| `categories` | Income/expense classification | System or space-scoped categories |
-| `transactions` | Income, expense, and transfers | Belongs to a space and wallet(s) |
-| `budgets` | Budget period and status | Belongs to one space |
-| `budget_categories` | Category limits within budgets | Links budgets and categories |
-| `savings_goals` | Savings target | Belongs to one space |
-| `goal_contributions` | Goal funding events | Links goal and source wallet/transaction as designed |
-| `recurring_payments` | Future recurring items | Post-MVP candidate |
+| `categories` | Income and expense classification; seeded per space | Belongs to one space |
+| `transactions` | Income, expense, transfer and contribution records | Belongs to one space; references wallets and categories in the same space |
+| `budgets` | One overall monthly spending limit (personal spaces in the MVP) | Belongs to one space |
+| `budget_categories` | Category limits within budgets; **deferred** (Should-have), not created in the MVP | Links budgets and categories in the same space |
+| `savings_goals` | Savings targets (personal spaces in the MVP) | Belongs to one space; has goal contributions |
+| `goal_contributions` | Progress toward a goal; moves no money | Belongs to a goal in the same space |
+| `audit_log` | Append-only record of changes | Space-scoped; not directly readable by members |
 | `notifications` | User-visible alerts | Scoped to user and/or space |
+| `recurring_payments` | Future recurring items | Post-MVP candidate |
 
 ## Space model
 
-A user has a private personal space and may belong to several family spaces. Every wallet, transaction, budget, and goal is scoped to one space. A record does not become shared merely because its creator belongs to a family space.
+- **Space scoping:** a user has exactly one personal space and may belong to several family spaces. Every wallet, category, transaction, budget and goal belongs to exactly one space, and a record never becomes shared because its creator belongs to a family space.
+- **Same-space references:** every table that references another space-scoped record also stores `space_id`, and references it through a **composite foreign key** `(…_id, space_id)`. A record can therefore never point at a wallet, category, goal or member in another space. The referenced tables declare `UNIQUE (id, space_id)` as the FK target.
+- **Creation:** records are created directly in the selected space and are never moved between spaces.
 
-Suggested space fields: ID, name, type (personal/family), primary currency, creator, created timestamp, updated timestamp.
+## Tables (conceptual)
 
-Suggested membership fields: space ID, user/profile ID, role, membership status, joined timestamp.
+"Idempotency columns" below means `client_request_id` and `client_request_hash`, defined in [Idempotency by table](#idempotency-by-table).
 
-## Transaction modelling
+### `profiles`
+- `id` (equals `auth.users.id`; **no foreign key to `auth.users`**, so the tombstone can outlive the auth identity), `display_name`, `preferred_display_currency`, `status` (`active` | `deleted`), `deleted_at`, `version`, timestamps.
+- **System-created:** made together with the user's personal space and its owner membership on sign-up (database trigger or an idempotent backend call), so it has no idempotency columns ([idempotency by table](#idempotency-by-table)).
+- **No `updated_by`, intentionally:** a profile is edited only by its own user (RLS `id = auth.uid()`). The only other change is the system's anonymisation on account deletion. The editor is therefore always known, unlike space-scoped tables, which several members may edit. `version` still protects against concurrent edits from two of the user's devices.
 
-A transaction needs an ID and space ID; type (income, expense, transfer); fixed-precision amount; currency or enforced space currency; date/time; category for income/expense where applicable; source wallet and optional destination wallet for transfers; description/note; creator and audit timestamps; and reversal/deletion metadata according to the final audit policy.
+### `spaces`
+- `id`, `type` (`personal` | `family`), `name`, `primary_currency` (`CHAR(3)`, ISO 4217, validated by the backend), `created_by` → `profiles`, `updated_by`, `archived_at`, `archived_by`, `version`, timestamps, idempotency columns.
+- **Creation:** a family space is created by a user request and carries a request ID. A personal space is system-created at sign-up, so its idempotency columns are null.
+- Partial unique index: one personal space per profile (`created_by` WHERE `type = 'personal'`).
+- `primary_currency` cannot change once the space has financial records.
 
-For transfers, choose and document one consistent representation before implementation: either a transfer record that atomically affects both wallets, or a linked pair of ledger entries. Do not model a transfer as income plus expense.
+### `space_members`
+- PK `(space_id, profile_id)`; `role` (`owner` | `member`); `status` (`active` | `left` | `removed`); `joined_at`, `ended_at`, `ended_by`.
+- Partial unique index: at most one active owner per space (`space_id` WHERE `role = 'owner' AND status = 'active'`).
+- **Exactly one** owner is maintained by the ownership-transfer and lifecycle operations, which run in one transaction, plus a deferred constraint trigger checking that every non-deleted family space has one active owner.
+- A personal space has exactly one membership, with role `owner` (trigger).
+- Ended memberships are kept, so historical attribution (`created_by`, `paid_by_profile_id`) stays valid. Re-inviting a former member reactivates their row; the audit log keeps the history.
+- **System-created:** rows come only from sign-up (personal space), family-space creation (Owner) and invitation acceptance, never from a direct create request, so there are no idempotency columns. Role and status changes use row locks or conditional updates, not `version`.
+
+### `invitations`
+- `id`, `space_id` (family spaces only; trigger), `invited_email` (case-insensitive), `token_hash` (unique; the random token is shared as a link and never stored), `invited_by` → `profiles`, `status` (`pending` | `accepted` | `declined` | `revoked` | `expired`), `expires_at`, `responded_at`, `accepted_profile_id`, `created_at`, idempotency columns.
+- Partial unique index: one pending invitation per `(space_id, invited_email)`.
+- Not edited after creation; it changes only through status transitions (conditional updates), so it has no `version`.
+- Acceptance is a conditional update (`WHERE status = 'pending' AND expires_at > now()`), so an invitation cannot be accepted twice. Who may view, accept or decline is defined by the invitation-token exception in [Access control](#access-control). Revocation sets `status = 'revoked'`. No email is sent by Pebble ([D12](technical-decisions.md#d12-invitation-delivery-approved)).
+
+### `wallets`
+- `id`, `space_id`, `name`, `opening_balance` (`NUMERIC(19,4)`, may be negative or zero), `opening_date`, `created_by`, `updated_by`, `archived_at`, `archived_by`, `version`, timestamps, idempotency columns. `UNIQUE (id, space_id)`.
+
+### `categories`
+- `id`, `space_id`, `kind` (`income` | `expense`), `name`, `archived_at`, `created_by`, `updated_by`, `version`, timestamps, idempotency columns. `UNIQUE (id, space_id)`.
+- **Creation:** seeded per space at creation ([proposed default list](technical-decisions.md#proposed-default-category-list)); seeded rows are system-created, with null idempotency columns and `created_by` set to the space creator. Categories added later by the user carry a request ID.
+- Categories referenced by transactions are archived, not deleted (`ON DELETE RESTRICT`).
+
+### `transactions`
+
+| Column | Notes |
+|---|---|
+| `id`, `space_id` | |
+| `type` | `income` \| `expense` \| `transfer` \| `contribution` |
+| `contribution_direction` | `in` \| `out`; required only for contributions |
+| `amount` | `NUMERIC(19,4)`, `CHECK (amount > 0)`; direction comes from `type` and `contribution_direction` |
+| `occurred_on` | `DATE` as entered by the user (avoids time-zone shifts at period boundaries) |
+| `funding_source` | `wallet` \| `member_personal` (default `wallet`) |
+| `wallet_id` | Income and expense wallet, transfer source, or contribution wallet. FK `(wallet_id, space_id)` → `wallets(id, space_id)` |
+| `destination_wallet_id` | Transfers only. FK `(destination_wallet_id, space_id)` → `wallets(id, space_id)` |
+| `category_id` | Income and expense only. FK `(category_id, space_id)` → `categories(id, space_id)` |
+| `paid_by_profile_id` | Personally paid expenses only. FK `(space_id, paid_by_profile_id)` → `space_members(space_id, profile_id)` |
+| `note` | Optional |
+| `created_by`, `updated_by` | → `profiles`; set by the backend from the authenticated user, never from client input |
+| `created_at`, `updated_at`, `version` | `version` is used for optimistic concurrency |
+| `deleted_at`, `deleted_by` | Soft delete |
+| `client_request_id`, `client_request_hash` | Idempotency columns ([idempotency by table](#idempotency-by-table)) |
+
+Composite FKs use the default `MATCH SIMPLE`, so a null `wallet_id`, `destination_wallet_id`, `category_id` or `paid_by_profile_id` is valid where the `CHECK` constraints below allow it.
+
+**`CHECK` constraints:**
+1. `amount > 0`
+2. `(type = 'transfer') = (destination_wallet_id IS NOT NULL)`
+3. `(type = 'contribution') = (contribution_direction IS NOT NULL)`
+4. `(type IN ('income', 'expense')) = (category_id IS NOT NULL)`
+5. `funding_source = 'member_personal'` ⇒ `type = 'expense' AND wallet_id IS NULL AND paid_by_profile_id IS NOT NULL`
+6. `funding_source = 'wallet'` ⇒ `wallet_id IS NOT NULL AND paid_by_profile_id IS NULL`
+7. `destination_wallet_id IS NULL OR destination_wallet_id <> wallet_id` (source and destination differ; written this way so personally paid expenses, where both are null, pass)
+
+**Trigger or backend checks** (these need other tables, so a `CHECK` constraint cannot express them):
+- The category's `kind` matches `type`.
+- `member_personal` is used only in family spaces.
+- The payer is an **active** member when the record is created or edited.
+- Referenced wallets are not archived, and the space is not archived, when the record is created or edited.
+
+### `budgets`
+- **One overall monthly budget per personal space** ([D15](technical-decisions.md#d15-budgets-in-the-mvp-approved)): `id`, `space_id`, `monthly_limit` (`NUMERIC(19,4)`, greater than 0), `created_by`, `updated_by`, `version`, timestamps, idempotency columns.
+- Spent for a month = expenses in the space dated in that calendar month (soft-deleted rows excluded).
+- Natural key: `UNIQUE (space_id)` if the limit is one standing amount, or `UNIQUE (space_id, month)` if it is set month by month. Which model applies is decided in M6.
+- Restricted to personal spaces in the MVP by trigger and RLS; the table stays space-aware for deferred shared budgets.
+- `budget_categories` (category limits) is deferred and not created in the MVP.
+
+### `savings_goals`
+- Fields from the approved requirements ([PRD section 5, Savings goals](../product/product-requirements.md#5-functional-requirements); [journey 4](../product/user-journeys.md#4-create-a-savings-goal)):
+
+| Column | Notes |
+|---|---|
+| `id`, `space_id` | `UNIQUE (id, space_id)`, the target of the `goal_contributions` composite FK |
+| `name` | Required |
+| `target_amount` | `NUMERIC(19,4)`, `CHECK (target_amount > 0)`, in the space's primary currency |
+| `target_date` | Optional `DATE` |
+| `completed_at` | Set when the user marks the goal completed (journey 4, step 6) |
+| `created_by`, `updated_by` | → `profiles`; set by the backend from the authenticated user |
+| `created_at`, `updated_at`, `version` | `version` is used for optimistic concurrency on edits |
+| `client_request_id`, `client_request_hash` | Idempotency columns |
+
+- **Progress is derived, not stored:** the sum of the goal's non-deleted `goal_contributions`, compared with `target_amount`. Remaining amount = target − progress.
+- Restricted to personal spaces in the MVP by trigger and RLS; the table stays space-aware for deferred shared goals.
+- No wallet reference: a goal does not hold money.
+- Archiving or deleting goals, and how supported adjustments are represented, are not yet specified; both are decided in M6.
+
+### `goal_contributions`
+- `id`, `space_id`, `goal_id` (FK `(goal_id, space_id)` → `savings_goals(id, space_id)`), `amount` (`NUMERIC(19,4)`, greater than 0), `occurred_on`, `note`, `created_by`, `updated_by`, `version`, timestamps, `deleted_at`, `deleted_by`, idempotency columns.
+- **No wallet reference:** goal contributions do not move money or change wallet balances, and are not income or expenses.
+- How "supported adjustments" (PRD) are represented is decided in M6; the `amount > 0` rule may be revisited then.
+
+### `audit_log`
+- `id`, `space_id`, `entity_type`, `entity_id`, `action` (e.g. create, update, delete, archive, restore, membership change, ownership transfer), `actor_profile_id`, `occurred_at`, `changed_fields`, `before`, `after` (stored as IDs and values, **never names or contact details**), `request_metadata`.
+- Append-only: the application role has `INSERT` only. It is written in the same transaction as the change it records.
+- `actor_profile_id` is the authenticated user who requested the change. Whether and how a change with no user caller (invitation expiry) is recorded is open ([open items](#open-items)); such an event must never carry a borrowed or invented profile ID.
+- No member access through RLS. The API exposes an activity history built from it, using a field allowlist ([D8](technical-decisions.md#d8-change-history-approved)).
 
 ## Wallet balances
 
-Decide whether balances are derived from opening balance plus ledger entries or stored as cached balances maintained transactionally. A derived ledger is easier to audit; a cached balance can improve read performance but must be updated atomically and periodically reconciled. The final design should make one source authoritative.
+- **Derived balances are authoritative** ([D5](technical-decisions.md#d5-balances-approved)). A `wallet_balances` view or function computes them, and it excludes soft-deleted rows.
+- A wallet's balance is:
+  - its `opening_balance`
+  - plus income with `wallet_id` = the wallet
+  - plus contributions `in` to the wallet
+  - plus transfers with `destination_wallet_id` = the wallet
+  - minus expenses with `wallet_id` = the wallet
+  - minus contributions `out` of the wallet
+  - minus transfers with `wallet_id` = the wallet (the source)
+- Personally paid expenses (`wallet_id IS NULL`) and goal contributions never affect balances.
+- A historical balance is the same calculation limited to `occurred_on <= date`.
+- **Opening date (not yet specified):** no approved rule yet defines how `opening_date` interacts with history. Two questions are open: whether records may be dated before a wallet's `opening_date`, and what balance is reported for a date before it. The calculation above is therefore defined only for dates on or after `opening_date`. This is an [open item](#open-items) blocking historical-balance implementation.
+- Negative balances are allowed. The API returns a warning, not an error.
+
+## Integrity, concurrency and idempotency
+
+- **Single-row records:** every financial event (including a transfer) is one row, so there are no multi-row writes that could be partially applied.
+- **One transaction per write:** each user-requested write and its `audit_log` entry, attributed to the requesting user, commit in one database transaction.
+- **System-initiated writes** (for example invitation expiry, if its status is persisted): whether and how they are recorded in `audit_log` is an [open decision](#open-items). They are never attributed to a user who did not request them.
+- **Idempotent creation:** see [Idempotency by table](#idempotency-by-table) and the API-level [idempotency contract](system-architecture.md#idempotency-contract).
+- **Optimistic concurrency:** every table whose fields users edit (`profiles`, `spaces`, `wallets`, `categories`, `transactions`, `budgets`, `savings_goals`, `goal_contributions`) has `version`; updates require the current `version`, and a stale version is rejected (HTTP 409).
+- **State transitions instead of edits:** `space_members` (ownership transfer, leaving, removal) and `invitations` (accept, decline, revoke; expiry persistence is open) change only through row locks or conditional updates inside one transaction, so they have no `version`. Space archiving and unarchiving are also state transitions. Rules: [State transitions](#state-transitions).
+- **Append-only:** `audit_log` is never updated.
+
+## Idempotency by table
+
+**Columns** (on the eight tables below, whose rows users create by request):
+- `client_request_id` `UUID`, nullable. It is null only for rows the system creates itself (the personal space at sign-up, seeded categories). `profiles` and `space_members` are always system-created and have no idempotency columns.
+- `client_request_hash` `BYTEA`, nullable together with `client_request_id`: SHA-256 of the canonical JSON of the normalised request payload ([contract](system-architecture.md#idempotency-contract)).
+- `CHECK ((client_request_id IS NULL) = (client_request_hash IS NULL))`.
+- **Uniqueness:** `UNIQUE (<actor column>, client_request_id)` on each table. Scope = one authenticated user and one resource type (one table). PostgreSQL treats null keys as distinct, so system-created rows never conflict.
+- The actor column is always set by the backend from the verified JWT `sub`, never from client input.
+
+| Create operation | Table | Actor column | Uniqueness | Additional natural key | Replay response |
+|---|---|---|---|---|---|
+| Create family space | `spaces` | `created_by` | `UNIQUE (created_by, client_request_id)` | none | `200`, the space |
+| Create invitation | `invitations` | `invited_by` | `UNIQUE (invited_by, client_request_id)` | one pending invitation per `(space_id, invited_email)`; a new key for the same pending email returns `409` (problem type `invitation-pending`) | `200`, the invitation **without a link** (see note) |
+| Create wallet | `wallets` | `created_by` | `UNIQUE (created_by, client_request_id)` | none | `200`, the wallet |
+| Create category | `categories` | `created_by` | `UNIQUE (created_by, client_request_id)` | none | `200`, the category |
+| Create transaction (all types) | `transactions` | `created_by` | `UNIQUE (created_by, client_request_id)` | none | `200`, the transaction |
+| Create monthly budget | `budgets` | `created_by` | `UNIQUE (created_by, client_request_id)` | `space_id` (or `space_id`, month; M6); a new key when a budget already exists returns `409` (problem type `already-exists`) | `200`, the budget |
+| Create savings goal | `savings_goals` | `created_by` | `UNIQUE (created_by, client_request_id)` | none | `200`, the goal |
+| Record goal contribution | `goal_contributions` | `created_by` | `UNIQUE (created_by, client_request_id)` | none | `200`, the contribution |
+
+**Invitation replay note (proposed, to confirm at the UX review gate):** only the token's hash is stored, so a replay cannot return the original link. The replay returns the invitation without a link, and the Owner obtains a working link through an Owner-only "reissue link" operation that replaces `token_hash` (any earlier link stops working). This affects only the rare case where the first response was lost.
+
+**Operations made idempotent by other mechanisms** (no request ID):
+
+| Operation | Mechanism | Repeat response |
+|---|---|---|
+| Sign-up: profile, personal space and owner membership | Natural keys: `profiles.id` = auth user ID; one personal space per profile; membership PK. Inserts use `ON CONFLICT DO NOTHING` | Existing rows; nothing new written |
+| Category seeding | Runs inside the space-creation transaction, so it happens once per space | Not separately callable |
+| Updates (all editable tables) | Optimistic concurrency on `version` | Stale version: `409` |
+| Soft deletes (transactions, goal contributions) and wallet archiving | Conditional update `WHERE deleted_at IS NULL` or `WHERE archived_at IS NULL` | Already deleted or archived: `204`; nothing written |
+| Membership and invitation state transitions | Row locks or conditional updates | See [State transitions](#state-transitions) |
+
+## State transitions
+
+These operations change the state of an existing membership, invitation or space. They do not use `client_request_id`; each one is made repeat-safe by its own transactional or conditional-update mechanism.
+
+**Rules common to all of them:**
+- **Authorisation:** as defined once in [Access control](#access-control). Accept and decline use the invitation-token exception; every other operation here uses the space-membership rule, with permissions from [PRD section 13](../product/product-requirements.md#13-account-and-space-lifecycle). Two narrow, row-level cases are stated in their rows: the ownership-transfer no-change repeat, and leaving after the membership has already ended.
+- **Audit:** each user-requested transition, on first success, writes its state change and one `audit_log` entry attributed to the requesting user (`actor_profile_id`), in the same database transaction. Invitation expiry is not user-requested; whether and how it appears in `audit_log` is an [open item](#open-items), and no audit behaviour is assumed for it.
+- **Repeat after success:** returns the same success response as the original request, writes nothing and adds no audit entry.
+- **Conflicting state:** returns `409` with a problem type that names the current state (for example `invitation-expired`, `owner-cannot-leave`).
+
+| Operation | Who may perform it | Mechanism | Success response | Repeat after success | Conflicting current state |
+|---|---|---|---|---|---|
+| Accept invitation | The signed-in invitee, with a verified email matching `invited_email` | Conditional update `WHERE status = 'pending' AND expires_at > now()` to `accepted`, and in the same transaction an insert or reactivation of the `space_members` row as an active Member | `200` with the membership | Already accepted by the same profile: `200` with the membership | Accepted by another profile, declined, revoked or expired: `409`. Already an active member of the space: `409` (`already-member`). Token, session or email checks fail: as in [Access control](#access-control) |
+| Decline invitation | The signed-in invitee, as above | Conditional update `WHERE status = 'pending' AND expires_at > now()` to `declined` | `200` with the invitation | Already declined by the same invitee: `200` | Accepted, revoked or expired: `409` |
+| Revoke invitation | The active Owner | Conditional update `WHERE status = 'pending'` to `revoked` | `204` | Already revoked: `204` | Accepted, declined or expired: `409` |
+| Invitation expiry | The system (no caller) | **Reads never write.** A read treats a `pending` invitation whose `expires_at <= now()` as expired in its response, without changing the row. Write operations already guard on `expires_at > now()` (accept, decline), so an expired invitation cannot be acted on whatever its stored status. A new invitation to the same email must not be blocked by an expired one; how that is achieved depends on the persistence mechanism. **Open:** when and how the stored `status` becomes `expired`: inside the write transactions that touch the invitation, by a scheduled job, or never stored (expiry always derived). See [open items](#open-items); the expiry period is also open. **Audit:** expiry is never attributed to the Owner, the invitee or any user whose request encounters it, and no profile ID is invented; its audit representation is open | Not a request | Not applicable | Accepting or declining an expired invitation: `409` (`invitation-expired`) |
+| Transfer ownership | The active Owner. **Narrow exception:** any active member receives the no-change repeat response described here; it changes nothing and reveals only roles that every member can already see | One transaction: lock the space's active `space_members` rows (`FOR UPDATE`); check that the caller is the active Owner and the target is an active Member; set the caller's role to `member` and the target's to `owner`. The deferred trigger confirms exactly one active Owner at commit | `200` with the current Owner and members' roles | **The requested new Owner is already the active Owner** (for example, an earlier request succeeded): `200` with the current roles and no change. Any active member may receive this response, because roles are visible to all members | Every other request from someone who is not the active Owner: `403` from an active Member, `404` from a non-member. Target is not an active member (left, removed or never joined): `409` (`not-active-member`). Concurrent transfers are serialised by the row locks; the later one then sees the new state |
+| Remove a member | The active Owner | Conditional update `WHERE space_id = … AND profile_id = … AND status = 'active' AND role = 'member'` to `removed`, setting `ended_at` and `ended_by` | `204` | Membership already `removed`: `204`. Already ended by the member leaving: `204`, with status kept as `left` | Target is the Owner, including the caller: `409` (`owner-cannot-be-removed`). No membership row for that profile in the space: `404` |
+| Leave a family space | An active Member, for their own membership only | Conditional update `WHERE profile_id = caller AND status = 'active' AND role = 'member'` to `left`, setting `ended_at` | `204` | Caller's membership already `left` or `removed`: `204`. The non-member `404` rule is not applied here, because the caller holds an ended membership in this space | Caller is the Owner: `409` (`owner-cannot-leave`); the Owner must transfer ownership first, or archive or delete the space if no other members remain. Personal spaces cannot be left |
+| Archive a family space | The active Owner | One transaction: conditional update `spaces SET archived_at, archived_by WHERE type = 'family' AND archived_at IS NULL`; pending invitations set to `revoked` | `200` with the space | Already archived: `200` with the space, unchanged | Personal space: `409` (`personal-space`) |
+| Unarchive a family space | The active Owner | Conditional update `WHERE type = 'family' AND archived_at IS NOT NULL` clearing `archived_at` | `200` with the space | Already active: `200` with the space, unchanged | None. Invitations revoked at archiving stay revoked; the Owner creates new ones |
+
+**Not yet specified:** whether ownership transfer and member removal are allowed while a space is archived. PRD section 13 makes an archived space read-only but explicitly allows members to view it and leave. This is listed in the [open items](#open-items).
 
 ## Access control
 
-- Every financial record must be checked against the user's membership in its space.
-- Personal spaces must be accessible only to their owner.
-- Family roles must define read/write/manage permissions.
-- Invitations should expire and be revocable.
-- Server-side authorisation and database row-level security should agree.
+Backend authorisation enforces the rules below. RLS mirrors them as defence in depth; see the [system architecture](system-architecture.md#security-model).
 
-## Constraints to define
+- **Space-membership rule:** every read or write of a space or its records requires an **active** membership in that space, and the role the [D2 role matrix](technical-decisions.md#d2-family-roles-approved) requires. Non-members receive `404`, so the space's existence is not revealed; active members without the required role receive `403`. Ended memberships lose access immediately.
+- **Invitation-token exception:** this is the only exception. Viewing, accepting or declining an invitation (`/v1/invitations/{token}`) is authorised by the invitation token from the link, an authenticated session, and a **verified** email that matches `invited_email`:
+  - Unknown token: `404`. Email mismatch or unverified email: `403`. Neither response reveals the space name, the inviter or any other space information ([F4](../design/user-flows.md#f4-family-invitations)).
+  - With a match, the invitee sees only the invitation (space name, inviter's display name, status, expiry) and may only accept or decline it.
+  - The token grants no access to the space's records, members or other endpoints. Access begins only when acceptance creates an active membership.
+- **Personal spaces:** accessible only to their owner. No family role grants access to personal-space records.
+- **Membership helpers:** RLS policies use `SECURITY DEFINER` helper functions (e.g. `is_active_member(space_id)`, `member_role(space_id)`) with a fixed `search_path`.
+- **Audit log:** `audit_log` is not readable by members.
 
-Monetary precision and allowed scale; negative wallet balances; wallet archival; category deletion and historical references; transaction edit/delete/reversal rules; idempotency for transaction creation; time zone and budget date boundaries; currency code standard and validation; family owner transfer and final-owner deletion rules.
+## Indexes (initial)
 
-## Initial relationship sketch
+- `transactions (space_id, occurred_on DESC, id) WHERE deleted_at IS NULL`: lists, family overview, period totals.
+- `transactions (wallet_id)` and `transactions (destination_wallet_id)`: balances.
+- `transactions (space_id, category_id, occurred_on)`: category breakdowns.
+- `goal_contributions (goal_id) WHERE deleted_at IS NULL`: goal progress.
+- `space_members (profile_id) WHERE status = 'active'`: "my spaces" and RLS lookups.
+- `invitations (token_hash)` unique.
+- `audit_log (space_id, occurred_at DESC)`: activity history.
+- The idempotency unique constraints above also serve as replay lookups.
+
+## Lifecycle and deletion
+
+Product rules: [PRD section 13](../product/product-requirements.md#13-account-and-space-lifecycle).
+
+| Event | Data effect |
+|---|---|
+| Transaction deleted | Soft delete (`deleted_at`, `deleted_by`). Excluded from balances and analytics. Recorded in `audit_log`. There are no separate reversal records in the MVP; corrections are edits recorded in the audit log. |
+| Goal contribution deleted | Soft delete (`deleted_at`, `deleted_by`); excluded from goal progress. |
+| Wallet archived | `archived_at` set; history and balance kept; no new or edited records reference it. |
+| Member leaves or is removed | `space_members.status` → `left` or `removed`; RLS access ends; records and attribution are kept. |
+| Ownership transfer | In one transaction: the previous owner's role → `member`, the new owner's role → `owner`; audited. |
+| Family space archived | `archived_at` set; writes rejected; pending invitations → `revoked`. |
+| Family space permanently deleted | Allowed only when the space is archived and the Owner is its only active member. The space and its space-scoped rows are deleted. Retention of its audit entries is flagged for legal review. |
+| Account deleted | The personal space and its rows are deleted, along with family spaces where the user is the only active member. Other memberships → `left`. Profile → tombstone (`status = 'deleted'`, name and contact details removed). Matching `invitations.invited_email` values are removed. The Supabase Auth user is deleted. Shared records and audit entries keep the tombstone ID and show "Former member (account deleted)". |
+
+Statutory retention periods, backup persistence and erasure obligations are **not defined here** and are flagged for legal and privacy-policy review.
+
+## Relationship sketch
 
 ```mermaid
 erDiagram
   PROFILES ||--o{ SPACE_MEMBERS : joins
   SPACES ||--o{ SPACE_MEMBERS : contains
+  SPACES ||--o{ INVITATIONS : issues
   SPACES ||--o{ WALLETS : owns
+  SPACES ||--o{ CATEGORIES : defines
   SPACES ||--o{ TRANSACTIONS : contains
   SPACES ||--o{ BUDGETS : contains
   SPACES ||--o{ SAVINGS_GOALS : contains
-  SPACES ||--o{ INVITATIONS : issues
-  WALLETS ||--o{ TRANSACTIONS : participates_in
-  BUDGETS ||--o{ BUDGET_CATEGORIES : defines
+  SPACES ||--o{ AUDIT_LOG : records
+  WALLETS ||--o{ TRANSACTIONS : "source or wallet"
+  WALLETS ||--o{ TRANSACTIONS : "transfer destination"
+  CATEGORIES ||--o{ TRANSACTIONS : classifies
+  SPACE_MEMBERS ||--o{ TRANSACTIONS : "paid by (personal funds)"
+  PROFILES ||--o{ TRANSACTIONS : creates
+  PROFILES ||--o{ SAVINGS_GOALS : creates
   SAVINGS_GOALS ||--o{ GOAL_CONTRIBUTIONS : receives
 ```
 
-This is an initial conceptual model, not a final schema.
+## Open items
+
+| Item | Blocks |
+|---|---|
+| Approve the [default category list](technical-decisions.md#proposed-default-category-list) | Category seeding (M5, step 6) |
+| [UX review gate](../design/user-flows.md#ux-review-gate) outcome | Locking the schema; M4 foundation (step 4 onward) |
+| Invitation replay: confirm the "reissue link" mechanism ([idempotency by table](#idempotency-by-table)) | Invitation endpoints (M4 foundation) |
+| Invitation expiry period | Invitation endpoints (M4 foundation) |
+| Invitation expiry persistence: stored `status = 'expired'` set in write transactions, by a scheduled job, or never stored (always derived), including how the one-pending-invitation index treats expired rows ([state transitions](#state-transitions)). Reads do not write in any option | Invitation endpoints (M4 foundation) |
+| Audit attribution of system events such as invitation expiry: for example, a nullable `actor_profile_id` with an explicit actor type (`user` or `system`), or no separate audit entry because `status` and `expires_at` already record the expiry ([`audit_log`](#audit_log), [state transitions](#state-transitions)) | Audit foundation and invitation endpoints (M4 foundation) |
+| Whether ownership transfer and member removal are allowed while a family space is archived ([state transitions](#state-transitions)) | Membership endpoints (M4 foundation) |
+| Wallet `opening_date` semantics: records dated before it, and balances for dates before it ([wallet balances](#wallet-balances)) | Historical balances and transaction date validation (M5) |
+| Monthly budget model: one standing limit or a limit per month | Budgets (M6) |
+| Representation of goal "supported adjustments"; archiving or deleting goals | Savings goals and goal contributions (M6) |
+| Legal and privacy-policy review: retention, erasure, backups, audit retention, export scope | Production deletion and export behaviour (before M10), not development |
