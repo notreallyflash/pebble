@@ -1,19 +1,51 @@
 # Project milestones
 
+**This document is the canonical milestone reference for Pebble.** The unified, capability-based M1–M11 scheme was approved on 2026-12-06. The [roadmap](roadmap.md) and the [project board guide](github-project-board.md) refer to these IDs and do not keep their own numbering.
+
 | ID | Milestone | Scope | Status |
 |---|---|---|---|
-| M1 | Product definition | Vision, requirements, assumptions, competitor landscape | Drafted |
-| M2 | UX structure | Information architecture, journeys, user flows | In progress |
-| M3 | Wireframes and design system | Core layouts, components, responsive rules | Planned |
-| M4 | High-fidelity prototype | Dashboard, transactions, space switching, wallet flows | Planned |
-| M5 | Backend and data foundation | Auth, spaces, memberships, schema, API | Planned |
-| M6 | Android application | Core personal finance workflows | Planned |
-| M7 | Web application | Responsive core finance workflows | Planned |
-| M8 | Family collaboration | Invitations, roles, shared records | Planned |
-| M9 | Analytics | Reports and financial summaries | Planned |
+| M1 | Product definition and discovery | Vision, requirements, assumptions, competitor landscape, user research | Drafted; Round 1 research completed |
+| M2 | UX structure and low-fidelity flows | Information architecture, journeys and screen inventory updated for the approved rules and the Android-led platform scope. **Low-fidelity UX phase:** the five core flows F1–F5 (dashboard and space switching, quick-add, personally paid family expense, family invitations, family overview) as greyscale wireframes, with fields, interactions, validation, edge cases and data/API implications. No visual polish, final typography or full Figma design. Ends with the [UX review gate](../design/user-flows.md#ux-review-gate) | In progress |
+| M3 | Design system and high-fidelity prototype | Design system from the existing Figma project and visual resources; high-fidelity prototype starting from the M2 flows. Android first; Web designs cover only the companion scope | Planned; after M5 and before M7 |
+| M4 | Backend and data foundation | **Preparation** (may run during M2): monorepo and CI scaffolding, local Supabase and the Supabase CLI SQL migration pipeline, empty Android and Web projects, FastAPI skeleton (JWT verification, RLS claims mechanism, errors, idempotency contract, OpenAPI). No financial schema or financial endpoints. **Foundation** (after the UX review gate): identity and space schema, memberships, invitations (shareable links, verified-email acceptance) and roles, RLS and backend authorisation, audit foundation, isolation tests | Planned; preparation may start now |
+| M5 | Core finance workflows | Wallets, categories, transactions, transfers, contributions, personally paid expenses, derived balances, activity history, dashboard and family overview reads, recent categories for quick-add | Planned; after the UX review gate |
+| M6 | Planning tools | One overall monthly budget per personal space; savings goals and goal contributions (personal spaces). Category-specific limits deferred. Backend and API work, alongside M3 | Planned |
+| M7 | Client applications | **Android:** full MVP client. **Web:** focused companion ([PRD section 14](../product/product-requirements.md#14-client-platform-scope-mvp)). Both use the generated API clients and the M3 design. No feature parity assumed | Planned |
+| M8 | Family collaboration | Family space creation, invitations and acceptance, basic membership roles, shared wallets, shared transactions with creator attribution, isolation of personal and shared records, family overview, membership and space lifecycle operations (Android; read-only overview and invitation acceptance on Web). Shared budgets and goals are deferred ([PRD section 12](../product/product-requirements.md#12-family-space-mvp-scope--decision)) | Planned |
+| M9 | Insights and analytics | Reports and financial summaries (full on Android; spending summaries on Web) | Planned |
 | M10 | Testing and deployment | Security, quality, release readiness | Planned |
 | M11 | Portfolio case study | Research, decisions, process, outcome | Planned |
+
+Platform work (Android, Web) is tracked with the project board's **Area** field rather than as separate milestones.
+
+**Planned order (revised 2026-12-06):** M1 → M2 (with M4 preparation in parallel) → **UX review gate** → M4 foundation → M5 → M3 (with M6 in parallel) → M7 → M8 → M9 → M10 → M11. IDs identify milestones, not their order; see the [roadmap](roadmap.md) for target weeks.
+
+## Milestones, roadmap phases and GitHub milestones
+
+- **Milestones (this document)** define *what* is delivered and when it counts as complete.
+- **[Roadmap](roadmap.md) phases** define *when* work is planned: target weeks, sequencing and exit conditions. Each phase delivers one milestone with the same number, but phases may overlap in time.
+- **GitHub milestones and the GitHub Project** are the tracking tools. They should use the IDs and names above. **The live GitHub Project and any existing GitHub milestone assignments have not yet been updated** to this scheme; that migration is a separate, pending step.
 
 ## Definition of done
 
 A milestone is complete when its scope and acceptance criteria are documented; relevant design/implementation artefacts exist; key flows and edge cases have been reviewed; known limitations are recorded; required tests pass; and documentation is updated.
+
+## Previous numbering (superseded)
+
+Kept for traceability while existing references and any GitHub milestones are migrated. Do not use these IDs for new work.
+
+| Work | Former roadmap phase | Former milestones.md ID | Former project-board ID | Canonical ID |
+|---|---|---|---|---|
+| Product definition / discovery / research | 1 | M1 | M1 | M1 |
+| UX structure and flows | 2 | M2 | M2 | M2 |
+| Design system, wireframes | 3 | M3 | M3 | M3 |
+| High-fidelity prototype | 3 | M4 | M3 | M3 |
+| Backend and data foundation | 4 | M5 | M4 | M4 |
+| Core finance (wallets, transactions, transfers) | 5 | — (within M6/M7) | M5 | M5 |
+| Planning tools (budgets, goals) | 6 | — (within M6/M7) | M5 | M6 |
+| Android application | 7 | M6 | — (Area field) | M7 |
+| Web application | 7 | M7 | — (Area field) | M7 |
+| Family collaboration | — (none) | M8 | M6 | M8 |
+| Insights and analytics | 8 | M9 | M6 | M9 |
+| Testing and deployment | 9 | M10 | M7 | M10 |
+| Portfolio case study | 10 | M11 | M7 | M11 |

@@ -54,3 +54,5 @@ Proposed starting values:
 ## Existing design assets
 
 The original Pebble moodboard and earlier screens should be reviewed before finalising tokens. Record deliberate changes here with rationale and update the Figma library accordingly.
+
+The Figma source file, moodboard status and brand references are recorded in [Existing design resources](design-resources.md).

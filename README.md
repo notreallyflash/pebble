@@ -10,7 +10,7 @@ Pebble helps people understand their money, build healthier financial habits, an
 
 Pebble is designed for individuals who want a clear view of their finances and households that want to coordinate selected expenses and goals—without giving up personal financial privacy.
 
-Users have a private personal space and can create or join family spaces. Each space has its own wallets, transactions, budgets, and savings goals. Switching spaces changes the financial context, and the active space should remain visible throughout the experience.
+Users have a private personal space and can create or join family spaces. Each space has its own financial records, and records are created directly in the selected space. In the first release, personal spaces have wallets, transactions, budgets and savings goals, and family spaces have shared wallets and transactions; shared budgets and goals are planned once validated. Switching spaces changes the financial context, and the active space should remain visible throughout the experience.
 
 ## Product principles
 
@@ -19,21 +19,25 @@ Users have a private personal space and can create or join family spaces. Each s
 - **Manual-first:** users manage wallets and record transactions themselves in the initial release.
 - **Clear and approachable:** make everyday financial activity easy to understand.
 - **Reliable money handling:** transfers, balances, budgets, and savings follow explicit financial rules.
-- **Cross-platform:** core workflows are planned for Android and Web.
+- **Android first:** Android is the full-featured app; Web is a focused companion. Both follow the same backend rules.
 
 ## Planned MVP capabilities
 
-- Personal and family spaces
+- Personal and family spaces, with personal and shared records kept isolated
+- Quick transaction entry
 - Manually managed wallets
 - Income, expense, and transfer tracking
 - Transaction history, search, and filters
-- Budgets and category limits
-- Savings goals and contributions
+- One overall monthly budget (personal spaces)
+- Savings goals and contributions (personal spaces)
 - Spending analytics and financial summaries
 - Family invitations and basic membership roles
-- Cross-platform synchronisation
+- Shared wallets and shared transactions with creator attribution
+- Family expenses paid personally, without exposing personal wallets
+- Family overview and shared activity history
+- Cross-platform synchronisation: Android (full) and a Web companion ([platform scope](docs/product/product-requirements.md#14-client-platform-scope-mvp))
 
-**Not in the initial scope:** direct bank integrations, payment initiation, lending, credit scoring, or investment execution.
+**Not in the initial scope:** direct bank integrations, payment initiation, lending, credit scoring, or investment execution. Shared budgets and savings goals, moving personal records into a family space, transfers between spaces, reimbursement or debt tracking, and friend-to-friend expense splitting are also outside the first release. See the [PRD](docs/product/product-requirements.md#3-non-goals-for-the-initial-release).
 
 ## Platforms and planned technology
 
@@ -55,15 +59,22 @@ These are current architecture choices and may evolve as they are validated.
 ```text
 pebble/
 ├── README.md
-└── docs/
-    ├── CONTRIBUTING.md
-    ├── product/
-    ├── design/
-    ├── architecture/
-    └── planning/
+├── docs/
+│   ├── CONTRIBUTING.md
+│   ├── product/
+│   ├── research/
+│   ├── design/
+│   ├── architecture/
+│   └── planning/
+│       └── issues/
+├── backend/    # planned: Python / FastAPI
+├── web/        # planned: Next.js / TypeScript
+├── android/    # planned: Kotlin / Jetpack Compose
+├── supabase/   # planned: Supabase CLI config and SQL migrations
+└── tests/      # planned: cross-component tests
 ```
 
-Application source directories will be introduced when implementation begins. This repository is currently in the **product definition and UX planning** stage.
+Pebble is a single monorepo. The application directories are introduced in milestone M4; database changes are made only through Supabase CLI SQL migrations ([system architecture](docs/architecture/system-architecture.md#repository-structure)). The repository is currently moving from product definition into the technical foundation phase.
 
 ## Project documentation
 
@@ -74,33 +85,53 @@ Application source directories will be introduced when implementation begins. Th
 - [Competitor landscape](docs/product/competitor-analysis.md)
 - [Core user journeys](docs/product/user-journeys.md)
 
+### Research
+- [Findings, round 1 (questionnaire)](docs/research/findings-round-1.md)
+- [Research synthesis framework](docs/research/research-synthesis.md)
+- [Interview guide](docs/research/interview-guide.md)
+- [Interview notes template](docs/research/interview-notes-template.md)
+- [Participant recruitment plan](docs/research/participant-recruitment.md)
+
 ### Design and UX
 - [Information architecture](docs/design/information-architecture.md)
 - [User flows](docs/design/user-flows.md)
 - [Screen inventory](docs/design/screen-inventory.md)
 - [Design system direction](docs/design/design-system.md)
+- [Existing design resources (Figma)](docs/design/design-resources.md)
 
 ### Architecture
 - [System architecture](docs/architecture/system-architecture.md)
 - [Conceptual database design](docs/architecture/database-design.md)
+- [Technical decisions](docs/architecture/technical-decisions.md) (D1–D15 approved; default category list proposed; refund handling deferred)
 
 ### Planning and contribution
 - [Roadmap](docs/planning/roadmap.md)
 - [Milestones](docs/planning/milestones.md)
+- [GitHub project board setup](docs/planning/github-project-board.md)
+- [Issue drafts](docs/planning/issues/)
 - [Changelog](docs/planning/changelog.md)
 - [Contribution guidelines](docs/CONTRIBUTING.md)
 
 ## Current status
 
-**Phase 1 — Product definition and UX planning**
+**Product definition (M1) drafted; UX structure and low-fidelity flows (M2) in progress, with M4 preparation allowed in parallel.** See [milestones](docs/planning/milestones.md) for the planned order.
 
-The initial product vision, working PRD, provisional personas, journeys, information architecture, design direction, architecture proposal, and roadmap are documented. The next step is to validate assumptions with users, refine the scope, and move into wireframes and prototyping.
+The product vision, working PRD, personas, journeys, information architecture, design direction, approved architecture and technical decisions, and roadmap are documented.
 
-Planning documents contain hypotheses and proposed decisions, not validated research findings. They will be revised as evidence is collected.
+**Initial user research completed (Round 1).** An exploratory online questionnaire received 10 responses, mostly from students. Key directional findings:
+- The time needed to record transactions, and forgetting to record them, are the leading barriers to tracking. Quick transaction entry is now a high-priority requirement.
+- Reported sharing was mostly informal cost-splitting with friends, not household finance.
+- Demand for shared household spaces is still untested.
+
+See [Findings, round 1](docs/research/findings-round-1.md).
+
+Decisions to date (family-space scope, milestones, domain rules, technical foundation and the Android-led development strategy) are recorded in the [PRD](docs/product/product-requirements.md), [technical decisions](docs/architecture/technical-decisions.md) and [changelog](docs/planning/changelog.md). Next steps: specify and review the five core flows ([UX review gate](docs/design/user-flows.md#ux-review-gate)) while preparing the repository, CI and local Supabase. The schema and financial endpoints follow the gate; detailed Figma design follows core finance (M5). A second research round with couples and households is recommended.
+
+Planning documents contain hypotheses and proposed decisions. Where research evidence exists it is labelled; everything else remains an assumption to be revised as evidence is collected.
 
 ## Contributing
 
-See [CONTRIBUTING.md](docs/CONTRIBUTING.md) for project conventions. Keep financial logic, privacy, permissions, and data-model decisions documented. Never commit API keys, service-role keys, personal financial data, or real user records.
+See [CONTRIBUTING.md](docs/CONTRIBUTING.md) for project conventions. Keep financial logic, privacy, permissions, and data-model decisions documented. Never commit API keys, service-role keys, personal financial data, or real user records. Raw research exports and identifiable participant data are kept outside the repository; only anonymised, aggregate findings are committed.
 
 ## License
 
