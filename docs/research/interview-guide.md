@@ -1,5 +1,9 @@
 ﻿# Pebble — User Research Interview Guide
 
+> **Status (2026-12-06):** This guide describes the interviews **planned** for Round 1. Round 1 was conducted as a **self-completed online questionnaire** instead (10 responses), and no interviews have been run yet. See [Findings, round 1](findings-round-1.md) for the questionnaire method and results.
+>
+> This guide stays valid for the proposed Round 2 interviews with couples, families and people managing household costs. Hypotheses H1–H5 below are the canonical hypothesis list used across the research documents.
+
 ## Research objective
 
 Understand how individuals manage money, track expenses, budget, save and coordinate shared financial responsibilities.
