@@ -1,5 +1,9 @@
 ﻿# Pebble — Participant Recruitment Plan
 
+> **Status (2026-12-06):** This plan was written for Round 1 interviews. Round 1 was instead run as an online questionnaire that received **10 responses**: 8 students, 1 working full-time and 1 who preferred not to say. No couples or families were confirmed, and no respondent reported managing household expenses. The planned segment distribution below was therefore **not met**. See [Findings, round 1](findings-round-1.md#2-sample-characteristics).
+>
+> Questionnaire respondents are referenced as **Q01–Q10** in published findings. The P01–P12 IDs below remain reserved for interview participants. The plan below stays in place for the proposed Round 2 interviews, which should prioritise the "Couples and families" and "Shared finances" segments.
+
 ## Objective
 
 Recruit 8–12 adults for exploratory interviews about personal and shared financial management.
