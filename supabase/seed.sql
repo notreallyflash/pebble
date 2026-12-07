@@ -1,0 +1,3 @@
+-- Pebble local seed data. Runs only on the local stack (`supabase db reset`), never on a hosted
+-- database. Intentionally empty in M4 stage A2: no application tables exist yet, and seed data must
+-- be synthetic. Do not put passwords, keys or real people's data here.

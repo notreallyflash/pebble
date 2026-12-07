@@ -1,0 +1,21 @@
+{
+  "name": "pebble",
+  "private": true,
+  "description": "Pebble monorepo tooling. Application packages live in their own folders.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "db:start": "supabase start",
+    "db:stop": "supabase stop",
+    "db:status": "supabase status",
+    "db:reset": "supabase db reset",
+    "db:lint": "supabase db lint --level warning --fail-on warning",
+    "db:test": "supabase test db",
+    "db:check": "npm run db:reset && npm run db:lint && npm run db:test"
+  },
+  "devDependencies": {
+    "supabase": "3.5.0"
+  }
+}
