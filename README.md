@@ -74,7 +74,7 @@ pebble/
 └── tests/      # planned: cross-component tests
 ```
 
-Pebble is a single monorepo. The application directories are introduced in milestone M4; database changes are made only through Supabase CLI SQL migrations ([system architecture](docs/architecture/system-architecture.md#repository-structure)). The repository is currently moving from product definition into the technical foundation phase.
+Pebble is a single monorepo. The application directories are introduced in milestone M4; database changes are made only through Supabase CLI SQL migrations ([system architecture](docs/architecture/system-architecture.md#repository-structure)). The folders exist as placeholders (M4 stage A1); each project is scaffolded later in M4 preparation.
 
 ## Project documentation
 
@@ -114,7 +114,7 @@ Pebble is a single monorepo. The application directories are introduced in miles
 
 ## Current status
 
-**Product definition (M1) drafted; UX structure and low-fidelity flows (M2) in progress, with M4 preparation allowed in parallel.** See [milestones](docs/planning/milestones.md) for the planned order.
+**Product definition (M1) drafted; UX structure and low-fidelity flows (M2) complete, approved on 2026-12-07 with the UX review gate passed; M4 backend and data foundation preparation started.** See [milestones](docs/planning/milestones.md) for the planned order.
 
 The product vision, working PRD, personas, journeys, information architecture, design direction, approved architecture and technical decisions, and roadmap are documented.
 
@@ -125,7 +125,7 @@ The product vision, working PRD, personas, journeys, information architecture, d
 
 See [Findings, round 1](docs/research/findings-round-1.md).
 
-Decisions to date (family-space scope, milestones, domain rules, technical foundation and the Android-led development strategy) are recorded in the [PRD](docs/product/product-requirements.md), [technical decisions](docs/architecture/technical-decisions.md) and [changelog](docs/planning/changelog.md). Next steps: specify and review the five core flows ([UX review gate](docs/design/user-flows.md#ux-review-gate)) while preparing the repository, CI and local Supabase. The schema and financial endpoints follow the gate; detailed Figma design follows core finance (M5). A second research round with couples and households is recommended.
+Decisions to date (family-space scope, milestones, domain rules, technical foundation and the Android-led development strategy) are recorded in the [PRD](docs/product/product-requirements.md), [technical decisions](docs/architecture/technical-decisions.md) and [changelog](docs/planning/changelog.md). M2 was approved on 2026-12-07 after the final review of the five integrated core flows, which passed the [UX review gate](docs/design/user-flows.md#ux-review-gate). Next steps: M4 preparation (repository, CI, local Supabase, API skeleton), then the M4 identity and space foundation; financial schema and endpoints follow in M5. High-fidelity design (M3) follows core finance (M5) and comes before the client applications (M7), using the approved [rollout plan](docs/design/visual-direction-v2-rollout-plan.md). A second research round with couples and households is recommended.
 
 Planning documents contain hypotheses and proposed decisions. Where research evidence exists it is labelled; everything else remains an assumption to be revised as evidence is collected.
 
