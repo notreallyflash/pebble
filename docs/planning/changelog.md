@@ -143,3 +143,27 @@ Documents updated: PRD (sections 2, 4, 5, 11 and new section 14), product vision
 - **M4 stage A1 (repository hygiene):** placeholder folders `backend/`, `web/`, `android/`, `supabase/` and `tests/` with READMEs; `.gitattributes` (LF, CRLF for batch files) and `.editorconfig`; `.gitignore` rules for Python, Node and Next.js, Android and Gradle (including signing keys, `local.properties`, `google-services.json`) and the Supabase CLI, with `.env.*` ignored and `.env.example` templates allowed; the broad `lib/` rule removed; [contribution guide](../CONTRIBUTING.md) and [test organisation](../../tests/README.md) updated. No application code, migrations, dependencies or CI.
 
 No product, database design or roadmap decision changed.
+
+## 2026-12-07 — M4 decisions approved and stage A2 (local Supabase)
+
+**Product-owner decisions for M4 (approved 2026-12-07).** These resolve the M4 open items in the [database design](../architecture/database-design.md#open-items); no other approved rule changed.
+
+1. **Backend database role:** a dedicated `pebble_backend` role with `NOBYPASSRLS`. It owns no application tables and receives only the privileges it needs. The service-role key is never used on the normal request path.
+2. **Data API:** application tables are not reachable through the Supabase Data API; unnecessary `anon`/`authenticated` grants are revoked and no application-table schema is exposed. Supabase Auth keeps working.
+3. **Personal space:** named `Personal`. Its currency is selected explicitly by the user during onboarding and never inferred from locale.
+4. **Sign-up:** the profile is created by an idempotent database trigger; the personal space by an idempotent backend bootstrap call after the user selects the currency. Repeated calls create no duplicates.
+5. **Invitation expiry:** seven calendar days from creation, stored as `expires_at`, with an explicit `expired` status. Reads stay side-effect-free; write transactions expire stale pending invitations before allowing a replacement invitation.
+6. **System audit events:** nullable `actor_profile_id` with an explicit actor type (`user` or `system`); audit writes stay atomic with the change.
+7. **Invitation reissue:** a minimal Owner-only token rotation; the old token stops working immediately; only token hashes are stored.
+8. **Tooling:** Python 3.13, uv, psycopg 3, PyJWT, npm, Supabase CLI 3.5.0, Kotlin and Jetpack Compose, Next.js and TypeScript.
+9. **Android:** application ID and namespace `com.notreallyflash.pebble`; minimum SDK 26.
+
+Still open: whether ownership transfer and member removal are allowed in an archived space (M8), wallet `opening_date` semantics (M5), default category and wallet names, hosted domain, Web family-overview entry route.
+
+**M4 stage A2 (local only):**
+- Root `package.json` with the Supabase CLI pinned to exactly 3.5.0 and `db:*` scripts; `backend/.python-version` pins Python 3.13.
+- `supabase/config.jsonc` (the CLI 3.5.0 format): Data API (PostgREST) disabled with no exposed schemas and no auto-exposed tables; email confirmation required, with the local email inbox; Realtime, Storage, Edge Functions and Analytics disabled; local ports 56420–56429, because Windows can reserve the CLI defaults.
+- Baseline migration: `citext`; the `pebble_backend` role; the unexposed `app` schema with no default grants to anyone; no `anon`/`authenticated` default grants in `public`. No application tables.
+- Baseline database tests (28 checks) and an empty local seed.
+- Finding: the migration role cannot grant `pebble_backend` access to the `auth` schema, so RLS policies will need a small helper that returns the authenticated user ID; it is added with the RLS work for review, not in A2.
+- No hosted Supabase project was created, linked or changed.

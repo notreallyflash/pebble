@@ -19,7 +19,7 @@ One monorepo ([system architecture](architecture/system-architecture.md#reposito
 | `backend/` | Python / FastAPI service | Placeholder; scaffolded in M4 stage A3 |
 | `web/` | Next.js / TypeScript Web companion | Placeholder; scaffolded in M4 stage A6 |
 | `android/` | Kotlin / Jetpack Compose Android app | Placeholder; scaffolded in M4 stage A5 |
-| `supabase/` | Supabase CLI configuration and SQL migrations | Placeholder; set up in M4 stage A2 |
+| `supabase/` | Supabase CLI configuration and SQL migrations | Local stack and baseline migration (M4 stage A2); see [supabase/README.md](../supabase/README.md) |
 | `tests/` | Cross-component tests ([test organisation](../tests/README.md)) | Planned |
 | `docs/` | Product, research, design, architecture and planning documentation | Active |
 
@@ -31,7 +31,26 @@ Each component folder has a README describing its responsibilities.
 2. Use an editor that honours [`.editorconfig`](../.editorconfig): UTF-8, LF line endings, final newline, no trailing whitespace.
 3. Line endings are fixed by [`.gitattributes`](../.gitattributes): LF for everything, CRLF only for Windows batch files. Windows users do not need `core.autocrlf` to get correct files.
 
-**Planned tooling** (not yet required, because no project is scaffolded): Docker (for the local Supabase stack), the Supabase CLI, Python for the backend, Node.js and npm for the Web app, and Android Studio with its bundled JDK for the Android app. Exact versions and setup commands will be added here when each project is created in M4 stage A.
+### Toolchain (approved 2026-12-07)
+
+| Tool | Version | Used for | Notes |
+|---|---|---|---|
+| Docker Desktop | current | Local Supabase stack | Must be running before `npm run db:start` |
+| Node.js and npm | Node 22 | Root tooling and, later, the Web app | `npm ci` at the repository root |
+| Supabase CLI | **3.5.0, exact** | Local stack, migrations, database tests | Root dev dependency; run through the npm scripts or `npx supabase`, never a global install |
+| Python | 3.13 | Backend (from M4 stage A3) | Pinned in `backend/.python-version` |
+| uv | current | Python environments and dependencies (from A3) | Windows: `winget install --id=astral-sh.uv -e` |
+| Android Studio | current, with its bundled JDK | Android app (from A5) | Set `JAVA_HOME` only in the shell that runs Gradle; put the SDK path in the ignored `android/local.properties` (`sdk.dir=…`). Do not change permanent system environment variables |
+
+### Local database
+
+```sh
+npm ci
+npm run db:start   # local Supabase stack
+npm run db:check   # blank-database reset, lint and database tests
+```
+
+Details, local URLs and the security configuration are in [supabase/README.md](../supabase/README.md). Commands for the backend, Web and Android projects are added when each is scaffolded.
 
 ## Environment and secrets
 
