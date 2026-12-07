@@ -2,7 +2,7 @@
 
 **Milestone:** M2 — UX structure and low-fidelity flows\
 **Date:** 2026-12-06\
-**Status:** **Decisions A–E and items 1–6 approved by the product owner on 2026-12-06, with amendments**; see [Product-owner decisions](#product-owner-decisions-2026-12-06). **M2 UX decisions UX-1 to UX-7** from the F2 wireframe review and **UX-8** from the F3 review were approved on the same date; see [M2 UX decisions](#m2-ux-decisions). Open dependencies remain open ([§2.7](#27-open-dependencies-how-the-wireframes-show-them)). Nothing here changes D1–D15 or other approved product documentation.\
+**Status:** **Decisions A–E and items 1–6 approved by the product owner on 2026-12-06, with amendments**; see [Product-owner decisions](#product-owner-decisions-2026-12-06). **M2 UX decisions UX-1 to UX-7** from the F2 wireframe review and **UX-8** from the F3 review were approved on the same date; see [M2 UX decisions](#m2-ux-decisions). **UX-9** and **UX-10** were approved in the F4 first-pass review, and F4 received final product-owner approval on 2026-12-07. Open dependencies remain open ([§2.7](#27-open-dependencies-how-the-wireframes-show-them)). Nothing here changes D1–D15 or other approved product documentation.\
 **Inputs:** [M2 UX audit](m2-ux-audit.md), [user flows](user-flows.md), [information architecture](information-architecture.md), [screen inventory](screen-inventory.md), [design system direction](design-system.md), [PRD](../product/product-requirements.md), [technical decisions D1–D15](../architecture/technical-decisions.md).
 
 Labels:
@@ -35,7 +35,7 @@ These decisions are binding for M2 wireframes. Where the reasoning sections belo
 
 ## M2 UX decisions
 
-Approved by the product owner during the low-fidelity wireframe reviews: **UX-1 to UX-7** in the F2 review and **UX-8** in the F3 review. These are **M2 UX decisions** that govern client behaviour and wireframes. They are **not** technical decisions: they do not change D1–D15, the [PRD](../product/product-requirements.md), the [idempotency contract](../architecture/system-architecture.md#idempotency-contract) or any API.
+Approved by the product owner during the low-fidelity wireframe reviews: **UX-1 to UX-7** in the F2 review, **UX-8** in the F3 review, and **UX-9** and **UX-10** in the F4 first-pass review. These are **M2 UX decisions** that govern client behaviour and wireframes. They are **not** technical decisions: they do not change D1–D15, the [PRD](../product/product-requirements.md), the [idempotency contract](../architecture/system-architecture.md#idempotency-contract) or any API.
 
 | # | Decision | PO decision |
 |---|---|---|
@@ -47,6 +47,8 @@ Approved by the product owner during the low-fidelity wireframe reviews: **UX-1 
 | UX-6 | Sample data | Generic category and wallet names in the wireframes are **illustrative sample data**. Default category and wallet naming is still pending approval ([§2.7](#27-open-dependencies-how-the-wireframes-show-them)). |
 | UX-7 | Restored draft is read-only | A restored unsaved draft is **immutable until its original submission is resolved**. Its original details are shown read-only (no Edit or Change controls). The only primary action is **Retry**, which replays the exact original payload with its existing `client_request_id`; **Discard** requires confirmation. A successful replay confirms the original record; no replacement record is created, and edited values are never sent with the original request ID. Editing after a successful recovery belongs to the standard transaction-editing workflow, not draft recovery. Applies to every quick-add type and every space. |
 | UX-8 | Preserve entered values when changing Paid from (F3 review) | When switching between **Shared wallet** and **Paid personally**: preserve the amount, date and optional note. Preserve the category when it remains valid in the destination path. The payer applies only to Paid personally. Retain the payer when returning to Paid personally if that person is still an active family member. Require another active payer if the previous payer is no longer active. Never expose personal-wallet information in the family flow. |
+| UX-9 | Decline confirmation (F4 review) | Declining an invitation asks for confirmation on Android and on the Web acceptance page, because a declined invitation is final and reissuing a link is unresolved. Choices: **Keep invitation** and **Decline**. Joining later needs a new invitation from the Owner. |
+| UX-10 | Family-space currency is chosen explicitly (F4 review) | When creating a family space, the Owner must **explicitly choose** the primary currency in the currency picker. No currency is preselected or inferred, for example from the user's locale. The chosen currency is kept on the Ready screen and the later creation screens. Each space has one primary currency, as already approved; this decision does not allow changing the currency after financial activity begins. |
 
 ---
 
@@ -311,6 +313,7 @@ These stay open. The wireframes show them with neutral placeholders, so the gate
 | Wallet `opening_date` semantics | Open; blocks historical balances (M5) | F1 empty state links to wallet creation only; the wallet form is not part of the M2 core | F1-3 |
 | Ownership transfer or removal in an archived space | Open | An archived space shows the banner, "Unarchive" for the Owner and "Leave" for Members (both approved); other admin actions not drawn | F5-1 |
 | Recent-categories endpoint | Described in F2 | "Recent" group at the top of the category picker | F2-2 |
+| F1 switcher row → F4 create-family-space flow | **Deferred** to the final M2 integration review, subject to approval. F1 was approved with its "+ Create family space" row unlinked | F4 starts from a copy of the F1 switcher (`F4 / 0 Entry`); the actual F1 row stays unlinked until the integration review | F1-2, F4-1 |
 
 ### 2.8 Insights in a family space (not an M2 gate item)
 
@@ -395,9 +398,9 @@ The product owner approved A–E and items 1–6 on 2026-12-06, with the amendme
 
 **Next step:** design starts at step 0 of the production plan, in the new Figma page only, beginning with F1.
 
-**F2 review (2026-12-06):** the product owner approved M2 UX decisions [UX-1 to UX-7](#m2-ux-decisions), and F2 was approved. **F3 review:** the product owner approved M2 UX decision [UX-8](#m2-ux-decisions), and F3 was approved.
+**F2 review (2026-12-06):** the product owner approved M2 UX decisions [UX-1 to UX-7](#m2-ux-decisions), and F2 was approved. **F3 review:** the product owner approved M2 UX decision [UX-8](#m2-ux-decisions), and F3 was approved. **F4 first-pass review:** the product owner approved M2 UX decisions [UX-9 and UX-10](#m2-ux-decisions) and deferred connecting the F1 switcher row to F4 ([§2.7](#27-open-dependencies-how-the-wireframes-show-them)). **F4 final review (2026-12-07):** F4 was approved by the product owner. The F1 → F4 integration link stays deferred, and the invitation expiry period, "reissue link" and hosted domain for App Links remain open.
 
 **Remaining open dependencies:**
-- the items in [§2.7](#27-open-dependencies-how-the-wireframes-show-them)
+- the items in [§2.7](#27-open-dependencies-how-the-wireframes-show-them), including the deferred F1 → F4 integration link
 - the Web family-overview hand-off ([§2.5](#25-web-acceptance-page-hand-off-question-8))
 - family Insights (M9)
