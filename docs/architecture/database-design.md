@@ -1,6 +1,6 @@
 # Database design
 
-**Status:** Conceptual data model reflecting the approved [technical decisions](technical-decisions.md) (2026-12-06). It is not yet a migration. Table and column names are indicative. The schema is **not locked until the [UX review gate](../design/user-flows.md#ux-review-gate)** has passed; changes the five core flows require are applied here first. The schema will be implemented as **Supabase CLI SQL migrations** in `supabase/migrations/`, the single source of truth for database changes, starting in M4 ([system architecture](system-architecture.md#database-migrations)).
+**Status:** Conceptual data model reflecting the approved [technical decisions](technical-decisions.md) (2026-12-06). It is not yet a migration. Table and column names are indicative. The [UX review gate](../design/user-flows.md#ux-review-gate) passed on 2026-12-07 (M2 sign-off), so the schema is no longer waiting on it; changes the five core flows required are applied here. The [open items](#open-items) still block the parts they name. The schema will be implemented as **Supabase CLI SQL migrations** in `supabase/migrations/`, the single source of truth for database changes, starting in M4 ([system architecture](system-architecture.md#database-migrations)).
 
 **Platform:** Supabase PostgreSQL. Identity comes from Supabase Auth (`auth.users`).
 
@@ -290,7 +290,7 @@ erDiagram
 | Item | Blocks |
 |---|---|
 | Approve the [default category list](technical-decisions.md#proposed-default-category-list) | Category seeding (M5, step 6) |
-| [UX review gate](../design/user-flows.md#ux-review-gate) outcome | Locking the schema; M4 foundation (step 4 onward) |
+| ~~[UX review gate](../design/user-flows.md#ux-review-gate) outcome~~ **Resolved:** passed 2026-12-07 ([changelog](../planning/changelog.md)) | No longer blocks locking the schema or the M4 foundation |
 | Invitation replay: confirm the "reissue link" mechanism ([idempotency by table](#idempotency-by-table)) | Invitation endpoints (M4 foundation) |
 | Invitation expiry period | Invitation endpoints (M4 foundation) |
 | Invitation expiry persistence: stored `status = 'expired'` set in write transactions, by a scheduled job, or never stored (always derived), including how the one-pending-invitation index treats expired rows ([state transitions](#state-transitions)). Reads do not write in any option | Invitation endpoints (M4 foundation) |
