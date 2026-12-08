@@ -2,6 +2,8 @@
 
 > **Retired on 2026-12-08.** The product owner approved Neon PostgreSQL with **Alembic** as the only migration system ([architecture transition record](../docs/architecture/architecture-transition-2026-12-08.md)). This folder is frozen: add no new migrations here, and never apply these files to Neon. It stays until its approved removal (transition phase T4). The rest of this README describes stage A2 as it was built and is kept as a historical record.
 
+> **Commands changed in T1 (2026-12-08).** The Supabase scripts were renamed to `supabase:*` and are shown that way below. The `db:*` scripts now operate on the new local stack (Compose project `pebble-local`), not on Supabase; see [CONTRIBUTING](../docs/CONTRIBUTING.md#local-database). The Supabase CLI dependency, this folder and the local Supabase containers and volume are retained, unchanged, until their approved removal in transition phase T4.
+
 Supabase CLI project: local development configuration and SQL migrations ([database migrations](../docs/architecture/system-architecture.md#database-migrations)).
 
 **Status:** M4 stage A2. Local stack, baseline migration (roles, schema and grants; no application tables) and baseline database tests. **No hosted Supabase project is linked** from this repository, and nothing here has been applied to a hosted database.
@@ -23,11 +25,11 @@ Requirements: Docker Desktop running, Node.js 22 and npm. The Supabase CLI is pi
 From the repository root:
 
 ```sh
-npm ci                 # installs the pinned Supabase CLI
-npm run db:start       # starts the local stack (first run pulls Docker images)
-npm run db:check       # db reset, db lint and database tests from a blank database
-npm run db:status      # local URLs; prints local-only keys, do not paste them anywhere
-npm run db:stop
+npm ci                    # installs the pinned Supabase CLI
+npm run supabase:start    # starts the local Supabase stack (first run pulls Docker images)
+npm run supabase:check    # db reset, db lint and pgTAP tests from a blank database
+npm run supabase:status   # local URLs; prints local-only keys, do not paste them anywhere
+npm run supabase:stop
 ```
 
 Local services: API gateway and Auth `http://127.0.0.1:56421` (Auth at `/auth/v1`), database `127.0.0.1:56422`, Studio `http://127.0.0.1:56423`, email inbox (Mailpit) `http://127.0.0.1:56424`.
@@ -46,7 +48,7 @@ Pebble uses ports **56420–56429** instead of the CLI defaults (54320–54329),
 
 - SQL migrations in `supabase/migrations/` are the single source of truth for the schema: tables, constraints, indexes, functions, triggers and RLS policies. Alembic or any other migration tool is not used.
 - Changes are made only through new migration files (`npx supabase migration new <name>`). A migration that has been applied is never edited; a fix is a new migration.
-- A fresh database must build from the migrations alone, locally and in CI (`npm run db:check`).
+- A fresh database must build from the migrations alone, locally and in CI (`npm run supabase:check`; named `db:check` before T1).
 - Migrations are tested locally first. Linking a hosted project or applying migrations to a hosted database needs explicit approval.
 - `supabase/.temp/`, `supabase/.branches/` and real environment files are ignored by Git.
 

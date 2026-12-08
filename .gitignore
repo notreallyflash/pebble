@@ -317,3 +317,7 @@ google-services.json
 # Supabase CLI (supabase/)
 supabase/.temp/
 supabase/.branches/
+
+# Local database stack (T1): generated credentials and PgBouncer auth file.
+# Never commit; created and permission-restricted by infra/local/dbctl.py.
+infra/local/.secrets/

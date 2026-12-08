@@ -54,7 +54,7 @@ Users have a private personal space and can create or join family spaces. Each s
 | API contract | OpenAPI |
 | Product design | Figma |
 
-Approved on 2026-12-08, replacing Supabase Auth, Supabase PostgreSQL, Supabase CLI migrations and Next.js; see the [architecture transition record](docs/architecture/architecture-transition-2026-12-08.md). Nothing is implemented on the new stack yet.
+Approved on 2026-12-08, replacing Supabase Auth, Supabase PostgreSQL, Supabase CLI migrations and Next.js; see the [architecture transition record](docs/architecture/architecture-transition-2026-12-08.md). **Transition phase T1 is implemented locally and awaiting product-owner acceptance and its first GitHub CI run:** the local PostgreSQL 17, PgBouncer and Mailpit stack, role bootstrap, the Alembic baseline, the pytest database suite and a minimal CI workflow ([T1 status](docs/architecture/architecture-transition-2026-12-08.md#t1-status-2026-12-08)). The backend application, first-party authentication, the Web and Android apps and all hosting are not implemented yet.
 
 ## Repository structure
 
@@ -69,17 +69,17 @@ pebble/
 │   ├── architecture/
 │   └── planning/
 │       └── issues/
-├── compose.yaml   # planned (T1): local PostgreSQL 17, PgBouncer, Mailpit
+├── compose.yaml   # local PostgreSQL 17, PgBouncer, Mailpit (T1)
 ├── package.json   # root npm scripts (task runner)
-├── infra/         # planned (T1): db/bootstrap-roles.sql, local/ (PgBouncer config)
-├── backend/       # planned: FastAPI (app/), Alembic (alembic.ini, migrations/), tests/
+├── infra/         # db/ (role bootstrap, pg_hba.conf), local/ (PgBouncer config, dbctl.py runner) (T1)
+├── backend/       # Alembic (alembic.ini, migrations/) and tests/ (T1); FastAPI app/ planned (T2)
 ├── web/           # planned: Vite / React / TypeScript
 ├── android/       # planned: Kotlin / Jetpack Compose
-├── tests/         # planned: cross-component tests, including isolation/
+├── tests/         # cross-component tests, including isolation/ (structure only; suites planned)
 └── supabase/      # retired (stage A2 local Supabase); removed in transition phase T4
 ```
 
-Pebble is a single monorepo. From 2026-12-08, database changes are made only through forward-only Alembic migrations ([system architecture](docs/architecture/system-architecture.md#database-migrations)). The application folders exist as placeholders (M4 stage A1); the local stack and Alembic baseline come in transition phase T1, the backend skeleton in T2, and the Web and Android projects in T6 ([transition plan](docs/architecture/architecture-transition-2026-12-08.md#12-phased-implementation-plan)).
+Pebble is a single monorepo. From 2026-12-08, database changes are made only through forward-only Alembic migrations ([system architecture](docs/architecture/system-architecture.md#database-migrations)). The local stack, the Alembic baseline and the database suite were added in transition phase T1 (implemented locally, awaiting acceptance); the backend skeleton comes in T2, and the Web and Android projects in T6 ([transition plan](docs/architecture/architecture-transition-2026-12-08.md#12-phased-implementation-plan)).
 
 ## Project documentation
 
