@@ -215,7 +215,7 @@ An independent architecture review of the T0 documentation found contradictions,
 
 ## 2026-12-08 — T1 implemented locally (awaiting CI and acceptance)
 
-Transition phase T1 was implemented on `m4/preparation`. Awaiting its first GitHub CI run and product-owner acceptance: the CI workflow has **not yet run on GitHub**. Full record: [T1 status](../architecture/architecture-transition-2026-12-08.md#t1-status-2026-12-08).
+Transition phase T1 was implemented on `m4/preparation`. Awaiting a green GitHub CI run and product-owner acceptance. The first CI run on PR #9 failed at the reset step; the follow-up is recorded below. Full record: [T1 status](../architecture/architecture-transition-2026-12-08.md#t1-status-2026-12-08).
 
 **Implemented:**
 - **Local stack:** Compose project `pebble-local` (root `compose.yaml`), with PostgreSQL 17.12, PgBouncer 1.26.1 (transaction mode, SCRAM-SHA-256, runtime role only) and Mailpit 1.34.1. Images are pinned by tag and digest, and ports 56432–56435 are bound to `127.0.0.1`.
@@ -238,8 +238,15 @@ Transition phase T1 was implemented on `m4/preparation`. Awaiting its first GitH
 - The runtime role can no longer log in on the direct PostgreSQL port.
 - Stale status text was corrected in the README, `backend/README.md`, `supabase/README.md` and the system architecture.
 
+**First GitHub CI run and follow-up (PR #9):**
+- **Result.** The first run passed the quality job and, in the database job, startup, bootstrap, Alembic from empty and the database suite (72 tests). It failed at the reset step: port 56433 was reported as in use after the stack had stopped.
+- **Cause.** Reproduced on Linux in a disposable environment. The port check's plain `bind()` was refused by `TIME_WAIT` connections left on the port, although nothing was listening and Docker could bind it.
+- **Fix.** The check now binds with `SO_REUSEADDR` on Linux and macOS, as Docker does, and keeps `SO_EXCLUSIVEADDRUSE` on Windows. Unexpected socket errors stop the command.
+- **Reset order.** `db:reset` now checks ports after stopping the stack and before removing the data volume. In the T1 order the volume was removed first, so a refusal came after the data was already gone.
+- **Verified.** The full CI sequence passed with the fix in the disposable Linux environment.
+
 **Outstanding:**
-- The first GitHub CI run, including the Linux file-permission path.
+- A green GitHub CI run on PR #9 with the follow-up fix.
 - Product-owner acceptance and the T1 commit.
 - No Neon, Render, Vercel or email resource exists.
 

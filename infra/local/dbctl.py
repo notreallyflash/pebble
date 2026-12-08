@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import errno
 import io
 import os
 import re
@@ -358,8 +359,23 @@ def require_running(*services: str) -> None:
         )
 
 
+# Bind errors meaning the port cannot be used now: held by another socket, or not
+# permitted (e.g. a Windows excluded port range). Any other error is unexpected.
+_PORT_UNAVAILABLE_ERRNOS = frozenset(
+    {errno.EADDRINUSE, errno.EACCES, getattr(errno, "WSAEACCES", errno.EACCES)}
+)
+
+
 def port_in_use(port: int) -> bool:
-    """True if anything listens on, or holds, 127.0.0.1:port."""
+    """True if something listens on 127.0.0.1:port, or the port cannot be bound.
+
+    The bind probe matches how Docker publishes a port. On Linux and macOS it sets
+    SO_REUSEADDR, as Docker's (Go) port publisher does, so TIME_WAIT connections left
+    on the port by a stopped stack do not count as "in use": they do not stop Docker
+    either. A live listener or another bound socket still fails the bind. On Windows
+    the probe keeps SO_EXCLUSIVEADDRUSE. SO_REUSEPORT is never used. An unexpected bind
+    error raises DbctlError instead of being read as either free or busy.
+    """
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
         probe.settimeout(0.5)
         if probe.connect_ex((HOST, port)) == 0:
@@ -367,10 +383,16 @@ def port_in_use(port: int) -> bool:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         if sys.platform == "win32":
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        else:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             sock.bind((HOST, port))
-        except OSError:
-            return True
+        except OSError as exc:
+            if exc.errno in _PORT_UNAVAILABLE_ERRNOS:
+                return True
+            raise DbctlError(
+                f"cannot check loopback port {port}: {exc}. Nothing was started."
+            ) from exc
     return False
 
 
@@ -750,8 +772,17 @@ def cmd_reset(args: argparse.Namespace) -> None:
     # Refuse before stopping anything if the inventory is already unexpected.
     _validated_volume_inventory()
     compose("down")
+    # Ports are checked after shutdown (this stack's own listeners are gone) and before
+    # any data is removed: a port that is still taken leaves the volume untouched.
+    try:
+        check_ports_free()
+    except DbctlError as exc:
+        raise DbctlError(
+            f"{exc} The stack is stopped and the data volume {PGDATA_VOLUME_NAME} was "
+            "NOT removed. Free the port(s), then run db:reset again, or db:up to keep "
+            "the existing data."
+        ) from None
     _remove_pgdata_volume()
-    check_ports_free()
     wait_healthy()
     cmd_bootstrap(args)
     if not args.no_migrate:

@@ -68,7 +68,7 @@ npm run db:test        # restarts PgBouncer, then runs the pytest database and i
 
 | Script | What it does |
 |---|---|
-| `db:up` | Generates any missing credential file, refuses to start if a port is already in use (it never picks other ports or stops other projects), then `docker compose up --wait` |
+| `db:up` | Generates any missing credential file, refuses to start if a port is already in use (it never picks other ports or stops other projects), then `docker compose up --wait`. [Port check](#port-check) |
 | `db:down` | Stops and removes this project's containers and network. **The data volume is kept** |
 | `db:status`, `db:logs` | Container state; the last 200 log lines (`npm run db:logs -- pgbouncer` for one service) |
 | `db:bootstrap` | Runs [`infra/db/bootstrap-roles.sql`](../infra/db/bootstrap-roles.sql) as the platform administrator, sets the role passwords, syncs the PgBouncer auth file and restarts PgBouncer |
@@ -90,7 +90,22 @@ npm run db:test        # restarts PgBouncer, then runs the pytest database and i
 
 #### Resetting the local database
 
-`npm run db:reset` deletes **only** the `pebble-local_pgdata` volume. It lists every volume labelled with project `pebble-local`, plus any volume named exactly `pebble-local_pgdata`, and requires each to carry the Compose labels project `pebble-local` and volume `pgdata`. It checks this inventory before stopping the stack and again after stopping it, and refuses, removing nothing, if any volume is unexpected or cannot be inspected. It then recreates the stack, bootstraps and migrates (pass `-- --no-migrate` to stop after the bootstrap). It asks you to type `pebble-local` to confirm. Without a terminal it refuses unless `CI=true` and `--yes` are both set. It never uses `docker volume prune` and never regenerates credentials. Fresh-database and stepwise-upgrade checks run in CI's disposable environment.
+`npm run db:reset` deletes **only** the `pebble-local_pgdata` volume. It lists every volume labelled with project `pebble-local`, plus any volume named exactly `pebble-local_pgdata`, and requires each to carry the Compose labels project `pebble-local` and volume `pgdata`. The order is fixed:
+
+1. Confirm (below).
+2. Create any missing credential file; existing ones are reused.
+3. Check the volume inventory.
+4. Stop `pebble-local` (`docker compose down`; volumes are kept).
+5. Check that every host port is free ([port check](#port-check)).
+6. Check the volume inventory again.
+7. Remove `pebble-local_pgdata`, and nothing else.
+8. Recreate the stack, bootstrap and migrate (pass `-- --no-migrate` to stop after the bootstrap).
+
+It refuses, removing nothing, if any volume is unexpected or cannot be inspected. If a port is still taken after the stack has stopped, it refuses **before** removing the volume: the stack stays down and the data is kept. Free the port, then run `db:reset` again, or `db:up` to keep the existing data. It asks you to type `pebble-local` to confirm. Without a terminal it refuses unless `CI=true` and `--yes` are both set. It never uses `docker volume prune` and never regenerates credentials. Fresh-database and stepwise-upgrade checks run in CI's disposable environment.
+
+#### Port check
+
+`db:up` and `db:reset` treat a port as taken if something accepts connections on it, if another socket holds it, or if binding it is not permitted (for example, a Windows excluded port range). They never pick other ports. Any other error while checking stops the command rather than being read as free or taken. On Linux and macOS the check binds with `SO_REUSEADDR`, as Docker does, so `TIME_WAIT` connections that a stopped stack leaves on its own ports do not count as taken. A real listener still does. On Windows the check binds with `SO_EXCLUSIVEADDRUSE`. `SO_REUSEPORT` is never used.
 
 #### Connection rules
 
@@ -160,7 +175,7 @@ Before committing, run `git diff --check` (no whitespace errors) and keep relati
 
 Test organisation and planned suites are described in [tests/README.md](../tests/README.md). Cross-component tests live in `tests/`; unit tests live inside each component.
 
-Before opening a pull request, run `npm run lint`, `npm run test:unit` and, with the stack up, `npm run db:check`. CI ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)) runs the same checks on every pull request and on pushes to `main`. It also runs an upgrade from an empty database and a stepwise upgrade on a disposable copy of the stack. As of 2026-12-08 the workflow has not yet run on GitHub.
+Before opening a pull request, run `npm run lint`, `npm run test:unit` and, with the stack up, `npm run db:check`. CI ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)) runs the same checks on every pull request and on pushes to `main`. It also runs an upgrade from an empty database and a stepwise upgrade on a disposable copy of the stack. Its first run on GitHub (PR #9, 2026-12-08) failed at the reset step because of a port-check defect, since corrected.
 
 ## Suggested issue areas
 

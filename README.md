@@ -54,7 +54,7 @@ Users have a private personal space and can create or join family spaces. Each s
 | API contract | OpenAPI |
 | Product design | Figma |
 
-Approved on 2026-12-08, replacing Supabase Auth, Supabase PostgreSQL, Supabase CLI migrations and Next.js; see the [architecture transition record](docs/architecture/architecture-transition-2026-12-08.md). **Transition phase T1 is implemented locally and awaiting product-owner acceptance and its first GitHub CI run:** the local PostgreSQL 17, PgBouncer and Mailpit stack, role bootstrap, the Alembic baseline, the pytest database suite and a minimal CI workflow ([T1 status](docs/architecture/architecture-transition-2026-12-08.md#t1-status-2026-12-08)). The backend application, first-party authentication, the Web and Android apps and all hosting are not implemented yet.
+Approved on 2026-12-08, replacing Supabase Auth, Supabase PostgreSQL, Supabase CLI migrations and Next.js; see the [architecture transition record](docs/architecture/architecture-transition-2026-12-08.md). **Transition phase T1 is implemented locally and awaiting product-owner acceptance and a green GitHub CI run:** the local PostgreSQL 17, PgBouncer and Mailpit stack, role bootstrap, the Alembic baseline, the pytest database suite and a minimal CI workflow ([T1 status](docs/architecture/architecture-transition-2026-12-08.md#t1-status-2026-12-08)). The backend application, first-party authentication, the Web and Android apps and all hosting are not implemented yet.
 
 ## Repository structure
 

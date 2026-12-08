@@ -1,6 +1,6 @@
 # Architecture transition — Neon, SQLAlchemy, Alembic and first-party authentication
 
-**Status:** Technology pivot **approved by the product owner on 2026-12-08**. **Revision 2 (2026-12-08):** corrected after an independent architecture review; records the product owner's T1 decisions (O13, O14, O18), the three-tier role model, schema separation, the RLS and function-security design, database timeouts, CI timing and Supabase retirement timing. **T1 implemented locally (2026-12-08; awaiting its first GitHub CI run and product-owner acceptance):** local PostgreSQL 17, PgBouncer and Mailpit stack; role bootstrap; Alembic baseline; pytest database suite; minimal CI workflow (not yet run on GitHub). See [T1 status](#t1-status-2026-12-08). No Neon, Render, Vercel or email resource exists. Domain rules are unchanged.
+**Status:** Technology pivot **approved by the product owner on 2026-12-08**. **Revision 2 (2026-12-08):** corrected after an independent architecture review; records the product owner's T1 decisions (O13, O14, O18), the three-tier role model, schema separation, the RLS and function-security design, database timeouts, CI timing and Supabase retirement timing. **T1 implemented locally (2026-12-08; awaiting a green GitHub CI run and product-owner acceptance):** local PostgreSQL 17, PgBouncer and Mailpit stack; role bootstrap; Alembic baseline; pytest database suite; minimal CI workflow (its first run on GitHub found a port-check defect, since corrected; see T1 status). See [T1 status](#t1-status-2026-12-08). No Neon, Render, Vercel or email resource exists. Domain rules are unchanged.
 
 Related documents: [system architecture](system-architecture.md), [technical decisions](technical-decisions.md) (D1–D15), [database design](database-design.md), [changelog](../planning/changelog.md#2026-12-08--architecture-pivot-approved).
 
@@ -516,7 +516,7 @@ Each phase needs explicit approval to start. The M4 identity and space foundatio
 
 ### T1 status (2026-12-08)
 
-Implemented on `m4/preparation`. Awaiting its first GitHub CI run and product-owner acceptance. Every result below was checked locally on Windows 11 with Docker Desktop.
+Implemented on `m4/preparation` (PR #9). Awaiting a green GitHub CI run and product-owner acceptance. Every result below was checked locally on Windows 11 with Docker Desktop.
 
 | Exit criterion | Result |
 |---|---|
@@ -535,6 +535,14 @@ Additional T1 hardening, adopted on 2026-12-08: the bootstrap revokes **all** da
 - `db:reset` now validates the complete volume inventory before stopping the stack and again before removing anything. It refuses on any unexpected volume or failed inspection, and treats end of input at the prompt as a refusal. Mocked unit tests check command order and that nothing is deleted.
 - `pebble_backend` can no longer log in on the direct port. This was verified in a separate, throwaway Compose project (`pebble-hbatest`, other ports) built from this `compose.yaml`: bootstrap, Alembic from empty and the full database suite passed, then the project was removed. The persistent `pebble-local` stack was then recreated with `npm run db:down` and `npm run db:up`. This was not a reset: the same data volume, cluster, roles, credentials and revision were kept, and no bootstrap was needed. `npm run db:check` passed there (72 tests): `pebble_backend` is accepted through PgBouncer and refused on port 56432 with a `pg_hba.conf` rejection, while `pebble_owner` still connects directly.
 - Documentation status corrected in README, `backend/README.md`, `supabase/README.md`, the system architecture, CONTRIBUTING and `tests/README.md`.
+
+**First GitHub CI run (PR #9, run 48133315093, 2026-12-08):** the quality job passed (lint, strict mypy, 38 unit tests). In the database job, startup, bootstrap, Alembic from empty and the database suite passed (72 tests). The step "Reset this job's database to empty" then failed: `required loopback port(s) already in use: 56433 (pgbouncer)`. The stepwise upgrade and the second suite were skipped, and cleanup passed.
+
+**Follow-up correction (2026-12-08):**
+- **Cause, reproduced on Linux.** Running the CI job's commands in a disposable Docker-in-Docker environment reproduced the identical error. After the stack stopped, nothing listened on 56433. The only sockets left on it were `TIME_WAIT` connections owning that port, from connections closed on the server side during the suite. The port check's plain `bind()` failed on them with `EADDRINUSE`, while a bind with `SO_REUSEADDR`, as Docker uses, succeeded. A socket-level reproduction gave the same result. It also showed that a listener (on `127.0.0.1` or `0.0.0.0`, with or without `SO_REUSEADDR`) and a bound socket are still reported as taken with `SO_REUSEADDR`.
+- **Second defect found.** In the T1 order, `db:reset` removed the data volume *before* checking ports, so this refusal came after the data was already deleted. The reproduction confirmed it.
+- **Fix.** The port check now binds with `SO_REUSEADDR` on Linux and macOS, and keeps `SO_EXCLUSIVEADDRUSE` on Windows. `SO_REUSEPORT` is not used. Only "address in use" and "permission denied" count as taken; any other socket error stops the command. `db:reset` now checks ports after stopping the stack and before revalidating and removing the volume, so a port that is still taken leaves the data in place ([Resetting](../CONTRIBUTING.md#resetting-the-local-database)).
+- **Verified.** The unit suite passes on Windows and Linux; on Linux it includes a real `TIME_WAIT` regression test. In the disposable Linux environment, the full CI sequence passed with the fix: bootstrap, Alembic from empty, the suite, a reset, the stepwise upgrade and the suite again. A reset with 56433 really occupied was refused and kept the volume; `db:check` then passed on the old data. `db:check` also passed on the persistent `pebble-local` stack (72 tests, no reset).
 
 T1 is complete only after review **and** a green CI run on GitHub. RLS *policy* tests start with the M4 foundation, because T1 creates no tables.
 
