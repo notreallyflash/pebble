@@ -1,6 +1,6 @@
 # Architecture transition — Neon, SQLAlchemy, Alembic and first-party authentication
 
-**Status:** Technology pivot **approved by the product owner on 2026-12-08**. **Revision 2 (2026-12-08):** corrected after an independent architecture review; records the product owner's T1 decisions (O13, O14, O18), the three-tier role model, schema separation, the RLS and function-security design, database timeouts, CI timing and Supabase retirement timing. **Nothing has been implemented yet:** no dependency, migration, database, container or cloud resource has changed. Domain rules are unchanged.
+**Status:** Technology pivot **approved by the product owner on 2026-12-08**. **Revision 2 (2026-12-08):** corrected after an independent architecture review; records the product owner's T1 decisions (O13, O14, O18), the three-tier role model, schema separation, the RLS and function-security design, database timeouts, CI timing and Supabase retirement timing. **T1 implemented locally (2026-12-08; awaiting its first GitHub CI run and product-owner acceptance):** local PostgreSQL 17, PgBouncer and Mailpit stack; role bootstrap; Alembic baseline; pytest database suite; minimal CI workflow (not yet run on GitHub). See [T1 status](#t1-status-2026-12-08). No Neon, Render, Vercel or email resource exists. Domain rules are unchanged.
 
 Related documents: [system architecture](system-architecture.md), [technical decisions](technical-decisions.md) (D1–D15), [database design](database-design.md), [changelog](../planning/changelog.md#2026-12-08--architecture-pivot-approved).
 
@@ -85,7 +85,7 @@ These decisions are **superseded as of 2026-12-08**. Their original records stay
 **Historical stages:**
 - **A1** (`698c7ac`, committed): repository hygiene. Still valid; obsolete Supabase and Next.js `.gitignore` entries are removed in T4.
 - **A2** (`623cba5`, committed): local Supabase stack and baseline migration. Superseded as an implementation; its **security intent** (restricted runtime role, unexposed application schema, no default grants) carries into the Alembic baseline. Its useful pgTAP checks are ported to pytest in T1.
-- **A3** (never committed): FastAPI skeleton built on Supabase JWTs. Archived outside the repository ([§9](#9-a3-archive-and-reuse-assessment)); the A3 files remain uncommitted in the working tree.
+- **A3** (never committed): FastAPI skeleton built on Supabase JWTs. Archived outside the repository ([§9](#9-a3-archive-and-reuse-assessment)); the A3 files were removed from the working tree before T1 (§13).
 
 ## 3. Unchanged domain and product rules
 
@@ -110,8 +110,12 @@ pebble/
 ├── package.json                 # root npm scripts: the only task runner
 ├── infra/
 │   ├── db/
-│   │   └── bootstrap-roles.sql  # reviewed role provisioning (local and Neon)
-│   └── local/                   # PgBouncer configuration and other local-only support files
+│   │   ├── bootstrap-roles.sql  # reviewed role provisioning (local and Neon)
+│   │   └── pg_hba.conf          # local host-based authentication (runtime role via PgBouncer only)
+│   └── local/
+│       ├── pgbouncer.ini        # reviewed PgBouncer configuration (mounted read-only)
+│       ├── dbctl.py             # cross-platform runner behind npm run db:* and lint
+│       └── .secrets/            # generated local credentials; Git-ignored
 ├── backend/
 │   ├── alembic.ini
 │   ├── migrations/
@@ -132,7 +136,7 @@ pebble/
 
 - Every repository tree in the documentation uses this layout: root `compose.yaml`, `infra/db/`, `infra/local/`.
 - **Task runner:** root npm scripts only. They run through `cmd.exe` on Windows, so they avoid bash-only syntax: no `$VAR` expansion, no single-quoted arguments, no inline `VAR=value command`, no `rm -rf` or other POSIX-only tools (`&&` is acceptable in `cmd.exe`). Cross-platform logic goes into small Python scripts run with `uv run`.
-- **Script names:** the new infrastructure uses `db:*`. When T1 is authorised, the existing Supabase scripts are **renamed to `supabase:*`** (not removed) to free the names; the Supabase CLI dependency stays until T4.
+- **Script names:** the new infrastructure uses `db:*` (plus `lint` and `test:unit`). In T1 the Supabase scripts were **renamed to `supabase:*`** (not removed); the Supabase CLI dependency stays until T4.
 
 ## 5. Database architecture
 
@@ -148,6 +152,8 @@ pebble/
 
 - **`pebble_owner` privileges:** only what migrations need: `CONNECT` on the database, ownership of its three schemas (created by the bootstrap script with `AUTHORIZATION pebble_owner`), and nothing else at database level. Creating a trusted extension such as `citext` needs `CREATE` on the database, so **required extensions are created by the bootstrap script** (platform administrator) [Recommendation; Validate on Neon], and the baseline revision only asserts they exist. `pebble_owner` has no `CREATE` on the database unless a later change genuinely needs it, in which case the bootstrap is amended and reviewed.
 - **`pebble_backend` privileges:** `CONNECT`; `USAGE` on `app` and `app_auth` only (none on `pebble_migrations`); explicit per-object table and function grants made by migrations. It owns no objects and has **no `CREATE` on the database or any schema** (including `public`).
+- **Database-level privileges [Decision, adopted in T1 2026-12-08]:** the bootstrap runs `REVOKE ALL ON DATABASE … FROM PUBLIC`, which also removes PostgreSQL's default `PUBLIC` `TEMPORARY` (and `CONNECT`) grant, then grants only `CONNECT` to `pebble_owner` and `pebble_backend`. Neither role can create temporary tables. It is retained because no T1 component needs temporary tables (Alembic, psycopg and the test suite do not), because temporary tables are unsupported on the transaction-pooled path (§5.9), and because it removes an unaudited place for the runtime role to create objects. Tests check it two ways: `has_database_privilege` (`TEMPORARY` false for `PUBLIC` and both roles) and a real `CREATE TEMPORARY TABLE` by the runtime login, which fails with `42501`. A later migration that needs temporary tables must propose a reviewed bootstrap change for `pebble_owner` only.
+- **Runtime connection path [Decision, local, T1]:** `pebble_backend` may connect only through PgBouncer. Locally, `infra/db/pg_hba.conf` admits it only from PgBouncer's pinned container address and rejects it from every other address, including the published direct port (§7). The hosted equivalent on Neon, where the pooled and direct endpoints share the same roles, is [Validate] in [O21](#10-outstanding-technical-decisions).
 - **`NOINHERIT` is not a safeguard against `SET ROLE`.** A role can `SET ROLE` to any role it is a member of regardless of `NOINHERIT`, so the requirement is **no memberships at all**, verified rather than assumed.
 - **Neon [Verified]:** the project-owner role (`neondb_owner`) and roles created through the Console or API are granted membership of `neon_superuser`, whose documented attributes include `CREATEDB`, `CREATEROLE`, `BYPASSRLS` (projects created after 2023-08-15) and `REPLICATION`, and whose memberships include `pg_read_all_data` and `pg_write_all_data`. Roles created with SQL `CREATE ROLE` are **not** members of `neon_superuser`. Neon accepts plaintext passwords only for SQL-created roles, and `pg_stat_statements` can record `ALTER ROLE … PASSWORD` text, so passwords are set from `psql`, never from the Neon SQL Editor. **Therefore both application roles are created through reviewed SQL in `infra/db/bootstrap-roles.sql`, never through the Console or API.** [Validate] at provisioning: that `neondb_owner` holds `CREATEROLE` in the project as created, and that no automatic membership is added to SQL-created roles.
 
@@ -186,7 +192,7 @@ The equivalent checks for `pebble_owner` (attributes, no memberships) run in the
   REVOKE USAGE ON TYPES FROM PUBLIC;
   ```
 
-  - **Who runs it [Decision; Validate in T1].** PostgreSQL lets a role change its own default privileges and those of roles it is a member of; when `FOR ROLE` is omitted, the current role is used. Both statements therefore run in the **first Alembic revision**, which connects as `pebble_owner` over the direct connection, so `pebble_owner` sets its own defaults. No membership in `pebble_owner` is granted to the platform administrator or to `pebble_backend`, and the platform administrator does not run these statements. T1 verifies that the commands execute under `pebble_owner`.
+  - **Who runs it [Decision; validated in T1].** PostgreSQL lets a role change its own default privileges and those of roles it is a member of; when `FOR ROLE` is omitted, the current role is used. Both statements therefore run in the **first Alembic revision**, which connects as `pebble_owner` over the direct connection, so `pebble_owner` sets its own defaults. No membership in `pebble_owner` is granted to the platform administrator or to `pebble_backend`, and the platform administrator does not run these statements. **T1 result:** baseline revision `5766b14584e8` runs both statements. `migrations/env.py` and the revision's own precondition both check that `current_user` and `session_user` are `pebble_owner`. The resulting `pg_default_acl` rows have `defaclrole = pebble_owner`, `defaclnamespace = 0` and no `PUBLIC` grantee, and the database suite asserts this. No role membership was granted.
   - **Scope [Verified].** Default privileges apply only to objects created *afterwards*, and only to objects created by `pebble_owner` (the role that creates an object determines which defaults apply). The statements therefore run before any function or type is created; each function and type then receives explicit grants to `pebble_backend` (`EXECUTE`, `USAGE`) where required.
   - **Catalog tests [Decision].** The database suite asserts that `pg_default_acl` holds global entries (`defaclnamespace = 0`) for `pebble_owner` for functions (`f`) and types (`T`) with no `PUBLIC` grantee, and that no function (`proacl`) or type (`typacl`) in `app` or `app_auth` is usable by `PUBLIC`. A `NULL` `proacl` or `typacl` means the built-in defaults, including `PUBLIC` access, so a `NULL` entry fails the test.
 - `REVOKE ALL ON SCHEMA … FROM PUBLIC` for all three schemas.
@@ -279,7 +285,7 @@ The equivalent checks for `pebble_owner` (attributes, no memberships) run in the
 | `idle_in_transaction_session_timeout` | 30 s |
 
 - Role defaults apply when a **server** connection starts. Neon documents that `ALTER ROLE … SET` applies to new server connections only, and that settings such as `statement_timeout` persist on a pooled server connection [Verified]. **Existing pooled server connections keep earlier values until they close.** After changing these values, recycle the pool (local: restart PgBouncer; Neon: [Validate] the mechanism).
-- [Validate] in T1: the values are in effect on newly created PgBouncer server connections (test reads `current_setting` through the pooler).
+- **Validated in T1:** the values are in effect on newly created PgBouncer server connections. The test reads `current_setting` through the pooler on two concurrent server sessions whose `backend_start` is later than the PgBouncer restart that `npm run db:test` performs. `npm run db:bootstrap` also restarts PgBouncer after applying role settings.
 - Migration connections (`pebble_owner`, direct) set their own explicit `lock_timeout` per revision (§5.3), independent of the runtime defaults.
 
 ### 5.9 Neon pooled and direct connections
@@ -372,7 +378,7 @@ MFA, social sign-in, passkeys, email change, a session-listing UI, JWT access to
 
 ## 7. Local development infrastructure
 
-**[Decision]** (implemented in T1; nothing exists yet):
+**[Decision]** (implemented in T1, 2026-12-08; Compose project `pebble-local`):
 
 | Service | Defined in | Host binding |
 |---|---|---|
@@ -381,8 +387,11 @@ MFA, social sign-in, passkeys, email change, a session-listing UI, JWT access to
 | Mailpit SMTP | `compose.yaml` | `127.0.0.1:56434` |
 | Mailpit UI | `compose.yaml` | `127.0.0.1:56435` |
 
-- **Re-check these ports immediately before T1 implementation.** On 2026-12-08 they were free; other local projects use 5432, 5433 and 55322–55326, and the retired Supabase stack uses 56420–56429.
-- Bootstrap: the local administrator runs `infra/db/bootstrap-roles.sql` (psql variables supply passwords; nothing secret is committed). Local passwords are generated into ignored environment files; templates use `.env.example` placeholders.
+- Ports were re-checked immediately before the first start on 2026-12-08 and were free. `npm run db:up` re-checks them every time and refuses to start if one is taken; it never picks other ports. Other local projects use 5432, 5433 and 55321–55326, and the retired Supabase stack uses 56420–56429.
+- Images are pinned by release tag and OCI index digest, verified 2026-12-08: `postgres:17.12-bookworm` (Docker Official Image), `edoburu/pgbouncer:v1.26.1-p0` (community image, PgBouncer 1.26.1; it has no Git tag, so its entrypoint was verified byte-identical to source commit `f0b69975ff`), and `axllent/mailpit:v1.34.1` (official). Digests are in `compose.yaml`.
+- Bootstrap: the local administrator runs `infra/db/bootstrap-roles.sql` through psql inside the postgres container (socket, `peer` authentication). The file contains no passwords. Passwords are generated with Python's `secrets` module into the Git-ignored `infra/local/.secrets/`, which is restricted to the current user. They are reused across restarts and resets and set with psql's `\password`, so libpq computes the SCRAM-SHA-256 verifier client-side and nothing is hand-rolled. The stored `pebble_backend` verifier is copied byte for byte into PgBouncer's auth file, which lists only `pebble_backend` and is mounted read-only. PgBouncer uses `auth_type = scram-sha-256`, has no `auth_query` and no admin users, and its database entry has no forced `user=`.
+- **Host-based authentication:** PostgreSQL uses the repository's `infra/db/pg_hba.conf` (`-c hba_file=…`), not the file in the data volume. The `db` network has a fixed subnet `10.213.88.0/24`, with dynamic addresses limited to `10.213.88.128/25`, and PgBouncer is pinned to `10.213.88.10`. Observed on Docker Desktop: pooled connections reach PostgreSQL from PgBouncer's address, and connections through the published port arrive from the network gateway. The rules are: socket `peer`; `pebble_backend` to `pebble` only from `10.213.88.10/32` (SCRAM); `pebble_backend` from anywhere else `reject`; every other TCP login SCRAM; no replication. A unit test keeps `compose.yaml` and `pg_hba.conf` consistent; a database test shows `pebble_backend` refused on the direct port while `pebble_owner` connects.
+- PgBouncer runs in transaction mode with `default_pool_size = 2`, `max_db_connections = 2`, `server_round_robin = 0` (LIFO), `max_prepared_statements = 0`, `query_wait_timeout = 10` s, and an empty `server_reset_query` with `server_reset_query_always = 0`, so there is no `DISCARD ALL`. The small pool makes the isolation tests exercise real server-connection reuse.
 - The backend reads a runtime URL (PgBouncer, `pebble_backend`) and an owner URL (direct PostgreSQL, `pebble_owner`); settings refuse a runtime URL that does not authenticate as `pebble_backend`.
 - The local Supabase stack remains untouched until T4 and does not share ports with this stack.
 
@@ -408,7 +417,7 @@ flowchart LR
 
 ## 9. A3 archive and reuse assessment
 
-**Archive:** stored outside the repository in a local archive, as the folder `A3-supabase-backend-20261208` and `A3-supabase-backend-20261208.zip`: binary-capable patches, byte-identical copies, `MANIFEST.md` and `SHA256SUMS`. Verified on creation (applies cleanly to `623cba5`, reproduces every file) and re-verified read-only on 2026-12-08 before revision 2 (all 37 checksums match; ZIP CRC and contents match; working-tree A3 files identical to the archive). `backend/.env.local`, caches and virtual environments are excluded. The A3 files remain uncommitted in the working tree.
+**Archive:** stored outside the repository in a local archive, as the folder `A3-supabase-backend-20261208` and `A3-supabase-backend-20261208.zip`: binary-capable patches, byte-identical copies, `MANIFEST.md` and `SHA256SUMS`. Verified on creation (applies cleanly to `623cba5`, reproduces every file) and re-verified read-only on 2026-12-08 before revision 2 (all 37 checksums match; ZIP CRC and contents match; working-tree A3 files identical to the archive). `backend/.env.local`, caches and virtual environments are excluded. The A3 files were removed from the working tree before T1, after this verification (§13).
 
 | A3 module | Assessment | Notes |
 |---|---|---|
@@ -450,7 +459,7 @@ Reuse happens only by re-applying selected archive files in an approved phase, w
 | O17 | Logging, error reporting, authentication security-event logging | Structured logs without tokens, emails or amounts | T3 (events), T6 |
 | O19 | "Change password while signed in" in MVP scope | Include; revoke other sessions | T3 |
 | O20 | Unverified-account purge window | Short window, documented | T3 |
-| O21 | Neon verification spike before T2 (role creation by `neondb_owner`, no automatic memberships, extension creation, timeout behaviour through the pooler, PITR) | Throwaway project, no production data | T2 (pool and role design), T6 |
+| O21 | Neon verification spike before T2 (role creation by `neondb_owner`, no automatic memberships, extension creation, timeout behaviour through the pooler, PITR, and whether `pebble_backend` can be kept off the direct endpoint) | Throwaway project, no production data | T2 (pool and role design), T6 |
 
 **Still open from earlier decisions (unchanged):** default category list; default wallet names; ownership transfer and member removal in an archived space (M8); wallet `opening_date` semantics (M5); monthly budget model (M6); goal adjustments (M6); hosted domain (linked to O9); Web family-overview entry route; legal and privacy-policy review.
 
@@ -461,6 +470,7 @@ Reuse happens only by re-applying selected archive files in an approved phase, w
 | Owning authentication | Password storage, enumeration, brute force and reset flows become Pebble's responsibility | §6, T3 security test suite, OWASP ASVS authentication and session chapters |
 | Runtime role privileged through a role membership | RLS bypassed via `SET ROLE` or inherited privileges | Roles created by reviewed SQL; zero-membership guard at startup and in tests (§5.1) |
 | Identity leaking between pooled requests | Cross-user data exposure | Transaction-local identity only; PgBouncer isolation tests after commit, rollback, exception, reuse |
+| Runtime role bypassing the pooler | Pooled-path guarantees tested only through PgBouncer; extra direct connections | Locally, `pg_hba.conf` admits `pebble_backend` only from PgBouncer (§7, tested); hosted equivalent in O21 |
 | SQL injection or compromised backend | RLS identity can be forged | Parameterised queries only; RLS documented as defence against bugs, not compromise (§5.5) |
 | `SECURITY DEFINER` misuse | Privilege escalation | Narrow helpers only, empty `search_path`, fully qualified names, no dynamic SQL, no `PUBLIC` execute (§5.6) |
 | Function `EXECUTE` and type `USAGE` defaulting to `PUBLIC` | Unintended callable functions or usable types | Global default-privilege revocations, run by `pebble_owner` before any function or type is created (§5.2); catalog tests |
@@ -478,7 +488,7 @@ Each phase needs explicit approval to start. The M4 identity and space foundatio
 | Phase | Work | Exit criteria |
 |---|---|---|
 | **T0 — Preserve and document** | A3 archive; transition record (revisions 1 and 2); documentation reconciliation | Archive verified; documents consistent; product-owner review |
-| **T1 — Local database, Alembic baseline and minimal CI** | See [T1 entry and exit criteria](#t1-entry-and-exit-criteria) | See below |
+| **T1 — Local database, Alembic baseline and minimal CI** | See [T1 entry and exit criteria](#t1-entry-and-exit-criteria). **Implemented locally 2026-12-08; awaiting review** ([status](#t1-status-2026-12-08)) | See below |
 | **T2 — Backend skeleton on SQLAlchemy** | Re-apply reviewed A3 modules; engine with the §5.1 guard; session lifecycle (§5.4); health endpoint; money JSON test | Unit and integration tests pass in CI; startup refuses a non-compliant role; no PyJWT |
 | **T3 — First-party authentication** | Requires O1–O8, O17 (events), O19, O20. `app_auth` schema objects, registration, verification, sign-in, sign-out, reset, rate limits, outbox; Mailpit locally | Security suite passes: generic responses, timing parity, fixation, transport binding, single-use tokens, reset revokes sessions, CSRF incl. login, rate limits before hashing; no plaintext token or password in database or logs |
 | **T4 — Supabase retirement** | Separate review and approval: remove `supabase/`, the Supabase CLI dependency and `supabase:*` scripts, `package-lock.json` entries, obsolete `.gitignore` entries; stop the old containers and decide on their volumes; delete `backend/.env.local` (retired local credentials) | §13 shows no remaining active reference; CI green on the Compose stack only |
@@ -504,6 +514,30 @@ Each phase needs explicit approval to start. The M4 identity and space foundatio
 7. `docs/CONTRIBUTING.md` and `tests/README.md` describe the new local workflow; §13 updated.
 8. Supabase directory, dependency, containers, volumes and `backend/.env.local` untouched.
 
+### T1 status (2026-12-08)
+
+Implemented on `m4/preparation`. Awaiting its first GitHub CI run and product-owner acceptance. Every result below was checked locally on Windows 11 with Docker Desktop.
+
+| Exit criterion | Result |
+|---|---|
+| 1. Stack | `npm run db:up` starts `pebble-local` (PostgreSQL 17.12, PgBouncer 1.26.1, Mailpit 1.34.1), all healthy and bound to `127.0.0.1` on ports 56432–56435. No credentials are committed |
+| 2. Bootstrap | Roles, attributes, zero memberships, three schemas owned by `pebble_owner`, `citext` in `public`, §5.8 timeouts. Re-runs are idempotent |
+| 3. Alembic | Baseline built from an empty database. A stepwise upgrade also ran on a freshly reset volume. The downgrade raises, and `lock_timeout` is set first (unit-tested) |
+| 4. Baseline | Schema `REVOKE ALL … FROM PUBLIC`, global default-privilege revocations run as `pebble_owner`, `USAGE` on `app` and `app_auth` for `pebble_backend`, and `app.current_user_id()` per §5.5 |
+| 5. Database suite | Passed (`backend/tests/database/`, real logins, runtime through PgBouncer), including a negative control showing that a session-level setting *would* leak across the pool |
+| 6. CI | `.github/workflows/ci.yml` written and reviewed locally, with every step reproduced locally. **Not yet run on GitHub:** it runs once the branch is pushed or a pull request is opened, which needs separate approval. The Linux-only file-permission path is exercised there for the first time |
+| 7. Documentation | `docs/CONTRIBUTING.md`, `tests/README.md` and §13 updated |
+| 8. Supabase untouched | Supabase directory, dependency declaration, containers, volumes and `backend/.env.local` unchanged |
+
+Additional T1 hardening, adopted on 2026-12-08: the bootstrap revokes **all** database privileges from `PUBLIC`, including `TEMPORARY`, and grants only `CONNECT` to the two application roles (§5.1; previously deferred in §14). Inside the container, socket connections use `peer`. Every TCP connection uses SCRAM-SHA-256, and `pebble_backend` is rejected everywhere except from PgBouncer (§7).
+
+**Correction pass after the independent T1 audit (2026-12-08):**
+- `db:reset` now validates the complete volume inventory before stopping the stack and again before removing anything. It refuses on any unexpected volume or failed inspection, and treats end of input at the prompt as a refusal. Mocked unit tests check command order and that nothing is deleted.
+- `pebble_backend` can no longer log in on the direct port. This was verified in a separate, throwaway Compose project (`pebble-hbatest`, other ports) built from this `compose.yaml`: bootstrap, Alembic from empty and the full database suite passed, then the project was removed. The persistent `pebble-local` stack was then recreated with `npm run db:down` and `npm run db:up`. This was not a reset: the same data volume, cluster, roles, credentials and revision were kept, and no bootstrap was needed. `npm run db:check` passed there (72 tests): `pebble_backend` is accepted through PgBouncer and refused on port 56432 with a `pg_hba.conf` rejection, while `pebble_owner` still connects directly.
+- Documentation status corrected in README, `backend/README.md`, `supabase/README.md`, the system architecture, CONTRIBUTING and `tests/README.md`.
+
+T1 is complete only after review **and** a green CI run on GitHub. RLS *policy* tests start with the M4 foundation, because T1 creates no tables.
+
 ## 13. Remaining Supabase references
 
 Categories: **historical** (accurate record; keep), **retired implementation** (superseded code or config, kept until T4), **pending removal** (active-looking text or config scheduled for change), **accidental active dependency** (current material relying on Supabase by mistake).
@@ -513,18 +547,18 @@ Categories: **historical** (accurate record; keep), **retired implementation** (
 | `docs/planning/changelog.md` entries before 2026-12-08 | Historical | Keep unchanged |
 | Superseded rows and notes in [technical decisions](technical-decisions.md), [system architecture](system-architecture.md), [database design](database-design.md), [milestones](../planning/milestones.md), [roadmap](../planning/roadmap.md), `web/README.md`, `android/README.md` | Historical | Keep, marked superseded |
 | `supabase/` (config, A2 baseline migration, pgTAP tests, seed, README) | Retired implementation | Frozen; README marked retired; T4 |
-| A3 working-tree files: `supabase/migrations/20261207200000_app_current_user_id.sql`, `supabase/tests/database/010_current_user_id.test.sql`, `backend/app/**`, `backend/scripts/local_db_setup.py`, `backend/.env.example`, `backend/tests/**`, `backend/pyproject.toml`, `backend/uv.lock`, and the A3 changes to `backend/README.md` and `package.json` | Retired implementation (uncommitted) | Archived; untouched; decided before T1 (entry criterion 2) |
-| `backend/README.md`, committed A1 text ("Verify the Supabase JWT on every request") | Pending removal (known stale statement) | Not edited while it holds uncommitted A3 changes; rewrite in T2 |
-| Root `package.json`: `supabase` devDependency and `db:*` Supabase scripts | Pending removal | Scripts renamed to `supabase:*` in T1; dependency removed in T4 |
+| A3 working-tree files (`supabase/migrations/20261207200000_app_current_user_id.sql`, `supabase/tests/database/010_current_user_id.test.sql`, `backend/app/**`, `backend/scripts/local_db_setup.py`, `backend/.env.example`, `backend/tests/**`, `backend/pyproject.toml`, `backend/uv.lock`, A3 changes to `backend/README.md` and `package.json`) | Historical (archived outside the repository) | Removed from the working tree before T1 after archive verification; T1 created new `backend/pyproject.toml`, `uv.lock` and `tests/` |
+| `backend/README.md`, committed A1 text ("Verify the Supabase JWT on every request") | Resolved | Rewritten in the T1 correction pass (2026-12-08) for the approved architecture; the old plan is kept as a one-line superseded note |
+| Root `package.json`: `supabase` devDependency and `supabase:*` scripts | Pending removal | Scripts renamed from `db:*` to `supabase:*` in T1 (done); dependency and scripts removed in T4 |
 | `package-lock.json` (Supabase CLI 3.5.0 and its dependency tree) | Pending removal | Updated in T4 with the dependency removal |
-| `node_modules/` Supabase CLI binary | Pending removal (generated, ignored) | Disappears with T4 reinstall |
+| `node_modules/` Supabase CLI binary | Pending removal (generated, ignored) | On 2026-12-08 `node_modules/` held only npm's hidden lockfile (package folders missing; cause unknown; before T1 work). `supabase:*` scripts need `npm ci` until T4. The T1 scripts need no npm packages |
 | `backend/.env.local` (ignored; local credentials and settings for the retired stack) | Pending removal | Not read or deleted now; delete in T4 |
-| `backend/.venv/` (ignored; contains PyJWT and other A3 dependencies) | Pending removal (generated) | Recreated in T1/T2 |
-| `backend/.mypy_cache/`, `supabase/.temp/`, `supabase/.branches/` (ignored) | Pending removal (generated) | T4 |
+| `backend/.venv/` (ignored) | Resolved | Reconciled by `uv sync` in T1: A3 packages (PyJWT, FastAPI, psycopg_pool and others) removed; only the locked T1 dependencies remain |
+| `supabase/.temp/`, `supabase/.branches/` (ignored) | Pending removal (generated) | T4 |
 | `.gitignore` Supabase and Next.js entries (A1) | Pending removal | T4 |
 | Running containers `supabase_*_pebble` and Docker volume `supabase_db_pebble` (persists after containers stop) | Pending removal | Untouched until T4; T4 decides whether the volume is removed |
-| `docs/CONTRIBUTING.md` toolchain, local-database and database-changes sections | Pending removal | Marked transitional; rewritten in T1 |
-| `tests/README.md` Supabase and JWT rows | Pending removal | Marked transitional; rewritten in T1/T2 |
+| `docs/CONTRIBUTING.md` retired Supabase commands | Retired implementation | Rewritten in T1. Only a short "Retired Supabase stack (until T4)" block remains; removed in T4 |
+| `tests/README.md` Supabase and JWT rows | Historical | Rewritten in T1; history kept in its "History" section |
 | Accidental active dependencies | **None found** | Verified on 2026-12-08 (revision 2): no current architecture statement presents Supabase as the target |
 
 ## 14. Architecture review reconciliation
@@ -533,10 +567,10 @@ Findings of the independent review (2026-12-08). "Resolved (T0)" means the decis
 
 | Finding | Summary | Disposition |
 |---|---|---|
-| B1 | A3 working tree collides with T1 paths | Open — **T1 entry criterion 2**; A3 untouched in T0 |
+| B1 | A3 working tree collides with T1 paths | Resolved: A3 archived and removed from the working tree before T1 |
 | B2 | Runtime role created by the owner role | Resolved (T0): three-tier model (§5.1) |
 | B3 | Startup guard too weak; `NOINHERIT` assumption | Resolved (T0): full guard and zero memberships (§5.1); implemented T1 (tests), T2 (startup) |
-| B4 | `db:*` script name clash | Resolved (T0): `supabase:*` rename at T1; dependency kept until T4 (§4) |
+| B4 | `db:*` script name clash | Resolved: `supabase:*` rename done in T1; dependency kept until T4 (§4) |
 | I1 | FORCE RLS conflicts with definer helpers | Resolved (T0): `ENABLE` only (§5.6) |
 | I2 | Identity helper should be invoker | Resolved (T0): §5.5; implemented T1 |
 | I3 | Default `EXECUTE` to `PUBLIC` | Resolved (T0): global revocations for functions and types, run by `pebble_owner` (§5.2); implemented T1 |
@@ -557,7 +591,8 @@ Findings of the independent review (2026-12-08). "Resolved (T0)" means the decis
 | I24 | CONTRIBUTING contradictions and repository trees | Resolved (T0) |
 | I25 | Missing inventory entries | Resolved (T0): §13 |
 | I26 | CI too late | Resolved (T0): minimal CI in T1 |
-| Deferred | Revoke database `TEMP` from `PUBLIC`; aggregate balance range; currency-lock race; Android logging hygiene | Later phases (M4 foundation, M5, M7) |
+| TEMP | Revoke database `TEMP` from `PUBLIC` | Adopted in T1 (§5.1): implemented in the bootstrap and tested; no longer deferred |
+| Deferred | Aggregate balance range; currency-lock race; Android logging hygiene | Later phases (M4 foundation, M5, M7) |
 
 ## 15. References
 

@@ -212,3 +212,35 @@ An independent architecture review of the T0 documentation found contradictions,
 **Corrections:** stale statements that still called the 2026-12-07 decisions (system audit actor, invitation expiry persistence and period, "reissue link") open were updated in the system architecture and database design; technical decisions no longer present the superseded migration choice as current; CONTRIBUTING, README trees and phase labels reconciled; Supabase reference inventory completed (`package-lock.json`, `backend/.env.local`, `backend/.venv`, the `supabase_db_pebble` volume). New open items: O19 (change password while signed in), O20 (unverified-account purge window), O21 (Neon verification spike). Official Neon, PostgreSQL 17 and SQLAlchemy references recorded.
 
 **Not changed:** no code, dependencies, migrations, databases, containers, environment variables or cloud resources; `backend/README.md` and `package.json` untouched (uncommitted A3 changes); A3 archive re-verified and unchanged.
+
+## 2026-12-08 — T1 implemented locally (awaiting CI and acceptance)
+
+Transition phase T1 was implemented on `m4/preparation`. Awaiting its first GitHub CI run and product-owner acceptance: the CI workflow has **not yet run on GitHub**. Full record: [T1 status](../architecture/architecture-transition-2026-12-08.md#t1-status-2026-12-08).
+
+**Implemented:**
+- **Local stack:** Compose project `pebble-local` (root `compose.yaml`), with PostgreSQL 17.12, PgBouncer 1.26.1 (transaction mode, SCRAM-SHA-256, runtime role only) and Mailpit 1.34.1. Images are pinned by tag and digest, and ports 56432–56435 are bound to `127.0.0.1`.
+- **Credentials:** generated locally into the Git-ignored, permission-restricted `infra/local/.secrets/` and reused across restarts and resets. Role passwords are set with psql's `\password`, and PgBouncer receives the stored verifier unchanged.
+- **Role bootstrap:** `infra/db/bootstrap-roles.sql` creates the three-tier role model (§5.1), the schemas `app`, `app_auth` and `pebble_migrations` owned by `pebble_owner`, `citext` in `public` and the runtime timeouts. It revokes all database privileges from `PUBLIC`, including `TEMPORARY`, an adopted decision.
+- **Connection rules:** `infra/db/pg_hba.conf` accepts `pebble_backend` only from PgBouncer's pinned address.
+- **Migrations:** forward-only Alembic in `backend/migrations/`, with the baseline revision `5766b14584e8` (schema privileges, global default-privilege revocations, `app.current_user_id()`).
+- **Tests:** the pytest unit and database suites in `backend/tests/`. The database tests use the real logins, with the runtime role going through PgBouncer.
+- **Tooling:** the runner `infra/local/dbctl.py` behind the `db:*`, `lint` and `test:unit` scripts, and the minimal CI workflow `.github/workflows/ci.yml`. The Supabase scripts were renamed to `supabase:*`.
+
+**Verified locally (Windows 11, Docker Desktop):**
+- Lint (ruff, strict mypy) and the unit suite pass.
+- The database suite passed on `pebble-local` before the audit corrections. It passed again (72 tests) after the stack was recreated with the new connection rule, without a reset.
+- After the corrections it passed in full on a throwaway Compose project built from the same files: bootstrap and Alembic from an empty database, 72 tests.
+- An upgrade from empty and a stepwise upgrade after a reset were run locally.
+- No secret was found in Git-visible files, logs or test output.
+
+**Independent audit corrections (same day):**
+- `db:reset` validates the complete volume inventory before and after stopping the stack, never removes an unexpected volume, and treats end of input at the prompt as a refusal.
+- The runtime role can no longer log in on the direct PostgreSQL port.
+- Stale status text was corrected in the README, `backend/README.md`, `supabase/README.md` and the system architecture.
+
+**Outstanding:**
+- The first GitHub CI run, including the Linux file-permission path.
+- Product-owner acceptance and the T1 commit.
+- No Neon, Render, Vercel or email resource exists.
+
+**Not changed:** the `supabase/` folder, the Supabase CLI dependency and `package-lock.json`, the Supabase containers and volume, and `backend/.env.local`.
