@@ -44,15 +44,17 @@ Users have a private personal space and can create or join family spaces. Each s
 | Area | Planned technology |
 |---|---|
 | Android | Kotlin, Jetpack Compose |
-| Web | Next.js, TypeScript |
+| Web | Vite, React, TypeScript |
 | Backend | Python, FastAPI |
-| Authentication | Supabase Auth |
-| Database | Supabase PostgreSQL |
+| Authentication | First-party, backend-managed (Argon2id passwords, server-side sessions) |
+| Database | Neon PostgreSQL, SQLAlchemy 2.x, Alembic migrations |
+| Email | Transactional email provider (selection pending), for verification and password reset |
+| Hosting | Vercel (Web), Render (backend, subject to review) |
 | Analytics | SQL, Pandas |
 | API contract | OpenAPI |
 | Product design | Figma |
 
-These are current architecture choices and may evolve as they are validated.
+Approved on 2026-12-08, replacing Supabase Auth, Supabase PostgreSQL, Supabase CLI migrations and Next.js; see the [architecture transition record](docs/architecture/architecture-transition-2026-12-08.md). Nothing is implemented on the new stack yet.
 
 ## Repository structure
 
@@ -67,14 +69,17 @@ pebble/
 │   ├── architecture/
 │   └── planning/
 │       └── issues/
-├── backend/    # planned: Python / FastAPI
-├── web/        # planned: Next.js / TypeScript
-├── android/    # planned: Kotlin / Jetpack Compose
-├── supabase/   # planned: Supabase CLI config and SQL migrations
-└── tests/      # planned: cross-component tests
+├── compose.yaml   # planned (T1): local PostgreSQL 17, PgBouncer, Mailpit
+├── package.json   # root npm scripts (task runner)
+├── infra/         # planned (T1): db/bootstrap-roles.sql, local/ (PgBouncer config)
+├── backend/       # planned: FastAPI (app/), Alembic (alembic.ini, migrations/), tests/
+├── web/           # planned: Vite / React / TypeScript
+├── android/       # planned: Kotlin / Jetpack Compose
+├── tests/         # planned: cross-component tests, including isolation/
+└── supabase/      # retired (stage A2 local Supabase); removed in transition phase T4
 ```
 
-Pebble is a single monorepo. The application directories are introduced in milestone M4; database changes are made only through Supabase CLI SQL migrations ([system architecture](docs/architecture/system-architecture.md#repository-structure)). The folders exist as placeholders (M4 stage A1); each project is scaffolded later in M4 preparation.
+Pebble is a single monorepo. From 2026-12-08, database changes are made only through forward-only Alembic migrations ([system architecture](docs/architecture/system-architecture.md#database-migrations)). The application folders exist as placeholders (M4 stage A1); the local stack and Alembic baseline come in transition phase T1, the backend skeleton in T2, and the Web and Android projects in T6 ([transition plan](docs/architecture/architecture-transition-2026-12-08.md#12-phased-implementation-plan)).
 
 ## Project documentation
 
@@ -103,6 +108,7 @@ Pebble is a single monorepo. The application directories are introduced in miles
 - [System architecture](docs/architecture/system-architecture.md)
 - [Conceptual database design](docs/architecture/database-design.md)
 - [Technical decisions](docs/architecture/technical-decisions.md) (D1–D15 approved; default category list proposed; refund handling deferred)
+- [Architecture transition record, 2026-12-08](docs/architecture/architecture-transition-2026-12-08.md) (Neon, SQLAlchemy, Alembic, first-party authentication, Vite + React)
 
 ### Planning and contribution
 - [Roadmap](docs/planning/roadmap.md)
@@ -125,13 +131,13 @@ The product vision, working PRD, personas, journeys, information architecture, d
 
 See [Findings, round 1](docs/research/findings-round-1.md).
 
-Decisions to date (family-space scope, milestones, domain rules, technical foundation and the Android-led development strategy) are recorded in the [PRD](docs/product/product-requirements.md), [technical decisions](docs/architecture/technical-decisions.md) and [changelog](docs/planning/changelog.md). M2 was approved on 2026-12-07 after the final review of the five integrated core flows, which passed the [UX review gate](docs/design/user-flows.md#ux-review-gate). Next steps: M4 preparation (repository, CI, local Supabase, API skeleton), then the M4 identity and space foundation; financial schema and endpoints follow in M5. High-fidelity design (M3) follows core finance (M5) and comes before the client applications (M7), using the approved [rollout plan](docs/design/visual-direction-v2-rollout-plan.md). A second research round with couples and households is recommended.
+Decisions to date (family-space scope, milestones, domain rules, technical foundation and the Android-led development strategy) are recorded in the [PRD](docs/product/product-requirements.md), [technical decisions](docs/architecture/technical-decisions.md) and [changelog](docs/planning/changelog.md). M2 was approved on 2026-12-07 after the final review of the five integrated core flows, which passed the [UX review gate](docs/design/user-flows.md#ux-review-gate). On 2026-12-08 the technology stack was changed to Neon PostgreSQL, SQLAlchemy, Alembic, first-party authentication and a Vite + React Web companion; domain rules are unchanged. Next steps: the [transition phases](docs/architecture/architecture-transition-2026-12-08.md#12-phased-implementation-plan) (local PostgreSQL and Alembic, backend skeleton, authentication, Supabase retirement, CI, client scaffolds), then the M4 identity and space foundation; financial schema and endpoints follow in M5. High-fidelity design (M3) follows core finance (M5) and comes before the client applications (M7), using the approved [rollout plan](docs/design/visual-direction-v2-rollout-plan.md). A second research round with couples and households is recommended.
 
 Planning documents contain hypotheses and proposed decisions. Where research evidence exists it is labelled; everything else remains an assumption to be revised as evidence is collected.
 
 ## Contributing
 
-See [CONTRIBUTING.md](docs/CONTRIBUTING.md) for project conventions. Keep financial logic, privacy, permissions, and data-model decisions documented. Never commit API keys, service-role keys, personal financial data, or real user records. Raw research exports and identifiable participant data are kept outside the repository; only anonymised, aggregate findings are committed.
+See [CONTRIBUTING.md](docs/CONTRIBUTING.md) for project conventions. Keep financial logic, privacy, permissions, and data-model decisions documented. Never commit API keys, database credentials, personal financial data, or real user records. Raw research exports and identifiable participant data are kept outside the repository; only anonymised, aggregate findings are committed.
 
 ## License
 

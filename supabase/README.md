@@ -1,5 +1,7 @@
 # supabase
 
+> **Retired on 2026-12-08.** The product owner approved Neon PostgreSQL with **Alembic** as the only migration system ([architecture transition record](../docs/architecture/architecture-transition-2026-12-08.md)). This folder is frozen: add no new migrations here, and never apply these files to Neon. It stays until its approved removal (transition phase T4). The rest of this README describes stage A2 as it was built and is kept as a historical record.
+
 Supabase CLI project: local development configuration and SQL migrations ([database migrations](../docs/architecture/system-architecture.md#database-migrations)).
 
 **Status:** M4 stage A2. Local stack, baseline migration (roles, schema and grants; no application tables) and baseline database tests. **No hosted Supabase project is linked** from this repository, and nothing here has been applied to a hosted database.

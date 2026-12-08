@@ -167,3 +167,48 @@ Still open: whether ownership transfer and member removal are allowed in an arch
 - Baseline database tests (28 checks) and an empty local seed.
 - Finding: the migration role cannot grant `pebble_backend` access to the `auth` schema, so RLS policies will need a small helper that returns the authenticated user ID; it is added with the RLS work for review, not in A2.
 - No hosted Supabase project was created, linked or changed.
+
+## 2026-12-08 — Architecture pivot approved
+
+**Product-owner decision (2026-12-08):** the technology stack changes to Neon PostgreSQL, SQLAlchemy 2.x, Alembic, first-party backend-managed authentication with server-side sessions, and Vite + React + TypeScript for the Web companion, hosted on Vercel (Web) and Render (backend, subject to tier and operational review). A transactional email provider is required, selection pending. No file storage in the MVP. Full record: [architecture transition record](../architecture/architecture-transition-2026-12-08.md).
+
+**Superseded** (earlier entries in this changelog are kept unchanged as history):
+- Supabase Auth as the identity provider, and FastAPI verification of Supabase JWTs (2026-12-06).
+- Supabase CLI SQL migrations as the single source of truth, and "Alembic is not used" (2026-12-06).
+- No ORM; PyJWT; Supabase CLI 3.5.0; Next.js (tooling decision 8, 2026-12-07). Python 3.13, uv, psycopg 3, npm, Kotlin and Jetpack Compose are unchanged.
+- The profile-creating sign-up trigger (first half of decision 4, 2026-12-07); the profile is now created in the registration transaction. The personal-space bootstrap after currency selection is unchanged.
+- The Supabase Data API lockdown (decision 2, 2026-12-07) no longer applies; its intent (no direct client access to tables) is kept.
+- `auth.uid()`, `request.jwt.claims` and the A3 `app.current_user_id()` wrapper around `auth.uid()`; replaced by a transaction-local `pebble.user_id` setting read by a Pebble-owned helper.
+
+**Unchanged:** D1–D15, P1, the PRD, UX-1 to UX-13, flows F1–F5, and the other 2026-12-07 M4 decisions (restricted `pebble_backend` runtime role with `NOBYPASSRLS`; `Personal` space with an explicitly chosen currency; seven-day invitation expiry with a stored `expired` status; system audit actor type; Owner-only invitation token rotation; Android application ID and minimum SDK). D12 is unchanged (invitations are never emailed); its "no email provider" rationale now applies to invitations only, because verification and password-reset email are Pebble's responsibility.
+
+**Authentication direction approved:** Argon2id; opaque random session tokens with only SHA-256 hashes stored; backend-managed creation, expiry and revocation; verified email before normal sign-in; single-use hashed verification and reset tokens; generic responses; database-backed rate limiting; `HttpOnly` cookies with CSRF protection on Web; Keystore-protected bearer tokens on Android; password reset revokes all sessions. No custom JWTs. **Not decided:** session lifetimes, password policy, breached-password checking, Argon2id parameters, email provider, token lifetimes, rate-limit thresholds, CSRF mechanism, cookie and domain topology, hosting regions and tiers ([open decisions](../architecture/architecture-transition-2026-12-08.md#10-outstanding-technical-decisions)).
+
+**Stage records:**
+- **A1** (`698c7ac`) and **A2** (`623cba5`) stay committed as history. A2's local Supabase implementation is retired; its security intent carries into the Alembic baseline.
+- **A3** (Supabase-based FastAPI skeleton) was never committed. It was archived outside the repository with patches, copies, a manifest and checksums, and the archive was verified by applying it to a clean checkout of `623cba5`. The A3 files remain uncommitted in the working tree. Reusable modules (money, errors, idempotency, parts of configuration) are assessed in the [transition record](../architecture/architecture-transition-2026-12-08.md#9-a3-archive-and-reuse-assessment).
+
+**Documents updated:** architecture transition record (new), system architecture, technical decisions (stack, D12 note, implementation sequence), database design (platform, profile creation, identity and authentication tables, account deletion), milestones (M4), roadmap (phase 4a), README, CONTRIBUTING, `tests/README.md`, `web/README.md`, `android/README.md`, `supabase/README.md` (marked retired). `backend/README.md` was not changed because it holds uncommitted A3 work.
+
+**Not changed:** no application code, dependencies, migrations, databases, containers, environment variables or cloud resources. The `supabase/` folder and the local Supabase stack remain until the approved retirement phase (T4).
+
+## 2026-12-08 — Architecture review corrections and T1 decisions
+
+An independent architecture review of the T0 documentation found contradictions, an underspecified role model and stale statements. The product owner selected the following direction; documentation only, nothing implemented. Full record: [architecture transition record, revision 2](../architecture/architecture-transition-2026-12-08.md#14-architecture-review-reconciliation).
+
+**Decisions (2026-12-08):**
+- **O13, database testing:** pytest only, no pgTAP. Database tests in `backend/tests/database/` connect as the real `pebble_backend` login; identity-isolation tests go through PgBouncer in transaction mode; cross-component isolation tests in `tests/isolation/`. Useful A2 pgTAP checks are ported.
+- **O14, migrations:** forward-only Alembic; every `downgrade()` raises `NotImplementedError`; fixes are new revisions; each revision sets `lock_timeout`; CI runs upgrade-from-empty and stepwise upgrades; Neon point-in-time recovery only for disaster recovery once verified.
+- **O18, structure and task runner:** root `compose.yaml`; `infra/db/bootstrap-roles.sql`; `infra/local/`; `backend/alembic.ini`, `backend/migrations/`; root npm scripts only (Windows-compatible).
+- **Local stack:** PostgreSQL 17 (127.0.0.1:56432), PgBouncer transaction mode (56433), Mailpit SMTP (56434) and UI (56435). Runtime through PgBouncer, migrations direct; `prepare_threshold=None`; rollback reset, no `DISCARD ALL`.
+- **Roles:** three tiers — platform administrator (bootstrap only), `pebble_owner` (owns schemas, runs migrations), `pebble_backend` (runtime) — both application roles `NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS`, with no role membership. Startup guard and tests check memberships (direct and transitive), ownership and `CREATE` privileges, not only flags.
+- **Schemas:** `app` (RLS on every table), `app_auth` (authentication tables, no RLS, restricted grants; resolves O12), `pebble_migrations` (no runtime access).
+- **RLS and functions:** `ENABLE ROW LEVEL SECURITY`, not `FORCE` by default (corrects revision 1). `app.current_user_id()` is `SECURITY INVOKER`. `SECURITY DEFINER` only for narrow membership and activity-history helpers. Global revocation of default `PUBLIC` `EXECUTE` on functions and of default `PUBLIC` `USAGE` on types for `pebble_owner`, run by `pebble_owner` itself in the first Alembic revision (no role membership granted for it).
+- **Audit log:** application-generated IDs; insert-only without `RETURNING`; activity history through a scoped function; no orphan audit rows on idempotent replays.
+- **Runtime timeouts:** `statement_timeout` 15 s, `lock_timeout` 3 s, `idle_in_transaction_session_timeout` 30 s on `pebble_backend`; migrations set their own `lock_timeout`.
+- **CI:** minimal CI moves into T1.
+- **Supabase timing:** at T1 the old npm scripts are renamed `supabase:*`; the dependency, `supabase/`, containers, volume and `backend/.env.local` stay until T4.
+
+**Corrections:** stale statements that still called the 2026-12-07 decisions (system audit actor, invitation expiry persistence and period, "reissue link") open were updated in the system architecture and database design; technical decisions no longer present the superseded migration choice as current; CONTRIBUTING, README trees and phase labels reconciled; Supabase reference inventory completed (`package-lock.json`, `backend/.env.local`, `backend/.venv`, the `supabase_db_pebble` volume). New open items: O19 (change password while signed in), O20 (unverified-account purge window), O21 (Neon verification spike). Official Neon, PostgreSQL 17 and SQLAlchemy references recorded.
+
+**Not changed:** no code, dependencies, migrations, databases, containers, environment variables or cloud resources; `backend/README.md` and `package.json` untouched (uncommitted A3 changes); A3 archive re-verified and unchanged.
