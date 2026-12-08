@@ -2,7 +2,7 @@
 
 Python service: business rules, authorisation, validation, financial calculations, transaction-safe operations, and the OpenAPI contract for both clients ([system architecture](../docs/architecture/system-architecture.md#backend)). It uses FastAPI, SQLAlchemy 2.x and Alembic on PostgreSQL (Neon when hosted), with first-party, backend-managed authentication ([architecture transition record](../docs/architecture/architecture-transition-2026-12-08.md)).
 
-**Status (2026-12-08):** transition phase T1 is implemented and verified locally. Awaiting its first GitHub CI run and product-owner acceptance. **There is no application code yet.**
+**Status (2026-12-08):** transition phase T1 is implemented and verified locally. Awaiting a green GitHub CI run on PR #9 and product-owner acceptance. **There is no application code yet.**
 
 | Phase | Scope | State |
 |---|---|---|
