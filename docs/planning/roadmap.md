@@ -1,6 +1,6 @@
 # Product and delivery roadmap
 
-**Revised 2026-12-06.** About **27 weeks** as a planning baseline, not a committed deadline; re-estimate at the end of M4, once real implementation pace is known. Earlier baselines are recorded in the [changelog](changelog.md).
+**Revised 2026-12-06; stack changed 2026-12-08** (see the [architecture transition record](../architecture/architecture-transition-2026-12-08.md); week targets are re-estimated after transition phase T3). About **27 weeks** as a planning baseline, not a committed deadline; re-estimate at the end of M4, once real implementation pace is known. Earlier baselines are recorded in the [changelog](changelog.md).
 
 - The financial schema is not locked, and no financial endpoint is built, until the [UX review gate](../design/user-flows.md#ux-review-gate) at the end of M2 passes. M4 preparation runs alongside M2.
 - M3 (high-fidelity design) runs after M5 and before M7, from the preserved [design resources](../design/design-resources.md). M2 wireframes are greyscale, so no competing visual style is created.
@@ -11,8 +11,8 @@ Phases are listed in planned order. Phase numbers keep their [milestone](milesto
 |---|---|---:|---|---|
 | 1. Product definition | M1 | 1–2 | Problem framing, requirements, competitor review, user research | Product scope and assumptions documented |
 | 2. UX structure and low-fidelity flows | M2 | 3–5 | IA, journeys and screen inventory; five core flows (F1–F5) as low-fidelity wireframes with fields, validation, edge cases and data/API implications | **UX review gate passed** (end of week 5) |
-| 4a. Backend preparation | M4 | 4–5 | Monorepo and CI scaffolding, local Supabase and migration pipeline, empty client projects, FastAPI skeleton and idempotency contract; no financial schema | CI green; authenticated request reaches the API skeleton |
-| 4b. Backend foundation | M4 | 6–9 | Identity and space schema, memberships, invitations, roles, RLS, audit foundation | Secure vertical slice works; isolation tests pass |
+| 4a. Backend preparation | M4 | 4–5 (to re-estimate) | Monorepo and CI scaffolding, local database and migration pipeline, empty client projects, FastAPI skeleton and idempotency contract; no financial schema. **Revised 2026-12-08:** root `compose.yaml` (PostgreSQL 17, PgBouncer, Mailpit), forward-only Alembic, pytest database tests and minimal CI, SQLAlchemy, first-party authentication ([transition phases T1–T6](../architecture/architecture-transition-2026-12-08.md#12-phased-implementation-plan)) instead of local Supabase and Supabase JWTs. First-party authentication adds work not in the original estimate | CI green; a request authenticated with a first-party session reaches the API skeleton |
+| 4b. Backend foundation | M4 | 6–9 (to re-estimate) | Identity and space schema, memberships, invitations, roles, RLS, audit foundation. Starts after transition phase T3 (first-party authentication) | Secure vertical slice works; isolation tests pass |
 | 5. Core finance | M5 | 10–12 | Wallets, categories, transactions, transfers, contributions, personally paid expenses, derived balances, activity history, dashboard and overview reads | Reliable ledger workflows work through the API |
 | 3. High-fidelity design | M3 | 13–15 | Design system and prototype from the [existing design resources](../design/design-resources.md) and the M2 flows; Android first, Web companion screens | Core Android prototype tested |
 | 6. Planning tools | M6 | 13–14 | One overall monthly budget, savings goals and goal contributions (personal spaces): domain and API work | Budget and goal rules work through the API |

@@ -1,0 +1,32 @@
+{
+  "name": "pebble",
+  "private": true,
+  "description": "Pebble monorepo tooling. Application packages live in their own folders.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "db:up": "uv run --locked --project backend python infra/local/dbctl.py up",
+    "db:down": "uv run --locked --project backend python infra/local/dbctl.py down",
+    "db:status": "uv run --locked --project backend python infra/local/dbctl.py status",
+    "db:logs": "uv run --locked --project backend python infra/local/dbctl.py logs",
+    "db:bootstrap": "uv run --locked --project backend python infra/local/dbctl.py bootstrap",
+    "db:migrate": "uv run --locked --project backend python infra/local/dbctl.py migrate",
+    "db:reset": "uv run --locked --project backend python infra/local/dbctl.py reset",
+    "db:test": "uv run --locked --project backend python infra/local/dbctl.py test",
+    "db:check": "uv run --locked --project backend python infra/local/dbctl.py check",
+    "lint": "uv run --locked --project backend python infra/local/dbctl.py lint",
+    "test:unit": "uv run --locked --directory backend python -m pytest tests/unit",
+    "supabase:start": "supabase start",
+    "supabase:stop": "supabase stop",
+    "supabase:status": "supabase status",
+    "supabase:reset": "supabase db reset",
+    "supabase:lint": "supabase db lint --level warning --fail-on warning",
+    "supabase:test": "supabase test db",
+    "supabase:check": "npm run supabase:reset && npm run supabase:lint && npm run supabase:test"
+  },
+  "devDependencies": {
+    "supabase": "3.5.0"
+  }
+}

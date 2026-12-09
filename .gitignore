@@ -14,8 +14,7 @@ dist/
 downloads/
 eggs/
 .eggs/
-lib/
-lib64/
+# Note: no broad lib/ or lib64/ rule; it would hide source folders such as web/src/lib/.
 parts/
 sdist/
 var/
@@ -149,8 +148,13 @@ activemq-data/
 # SageMath parsed files
 *.sage.py
 
-# Environments
+# Environments: real environment files are never committed; templates are.
 .env
+.env.*
+*.env
+!.env.example
+!.env.*.example
+!*.env.example
 .envrc
 .venv
 env/
@@ -258,3 +262,62 @@ docs/research/**/*.mp3
 docs/research/**/*.m4a
 docs/research/**/*.wav
 docs/research/**/*.mp4
+
+# ---------------------------------------------------------------
+# Pebble monorepo (M4)
+# ---------------------------------------------------------------
+
+# Operating systems and editors
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+*.iml
+*.swp
+
+# Node, Next.js and Web tooling (web/)
+node_modules/
+.next/
+out/
+next-env.d.ts
+*.tsbuildinfo
+.vercel/
+.turbo/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+coverage/
+playwright-report/
+test-results/
+blob-report/
+
+# Android and Gradle (android/)
+.gradle/
+.kotlin/
+local.properties
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.ap_
+*.hprof
+# Signing keys and service configuration
+*.jks
+*.keystore
+keystore.properties
+signing.properties
+*.p12
+*.pk8
+*.pepk
+*.pem
+google-services.json
+
+# Supabase CLI (supabase/)
+supabase/.temp/
+supabase/.branches/
+
+# Local database stack (T1): generated credentials and PgBouncer auth file.
+# Never commit; created and permission-restricted by infra/local/dbctl.py.
+infra/local/.secrets/
