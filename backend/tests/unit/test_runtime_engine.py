@@ -7,11 +7,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from pydantic import SecretStr
 from sqlalchemy import Engine, create_engine, event
 from sqlalchemy.pool import QueuePool
 
-from app.config import Settings
 from app.db import engine as engine_module
 from app.db.engine import (
     UnsafeConnectionError,
@@ -19,13 +17,14 @@ from app.db.engine import (
     engine_from_settings,
     verify_new_connection,
 )
+from tests.settings_support import make_settings
 
 URL = "postgresql+psycopg://pebble_backend:unit-test-password@127.0.0.1:56433/pebble"
 
 
 @pytest.fixture
 def engine() -> Iterator[Engine]:
-    settings = Settings(database_url=SecretStr(URL))
+    settings = make_settings(URL)
     built = engine_from_settings(settings)
     yield built
     built.dispose()
@@ -66,7 +65,7 @@ def test_exact_create_engine_arguments(monkeypatch: pytest.MonkeyPatch) -> None:
         return real_create_engine(url, **kwargs)
 
     monkeypatch.setattr("app.db.engine.create_engine", spy)
-    built = engine_from_settings(Settings(database_url=SecretStr(URL)))
+    built = engine_from_settings(make_settings(URL))
     built.dispose()
     assert captured == {
         "poolclass": QueuePool,

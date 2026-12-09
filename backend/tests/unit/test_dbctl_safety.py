@@ -548,6 +548,13 @@ def test_unexpected_bind_errors_raise_instead_of_reporting_free(
 # ------------------------------------------- db:test and db:check (T2 integration suite)
 
 
+_FAKE_APP_KEYS = {
+    "PEBBLE_RATE_LIMIT_HMAC_KEY": "RL-KEY",
+    "PEBBLE_EMAIL_TOKEN_KEY": "EMAIL-KEY",
+    "PEBBLE_CSRF_KEY": "CSRF-KEY",
+}
+
+
 def _capture_test_run(monkeypatch: pytest.MonkeyPatch) -> tuple[list[str], dict[str, object]]:
     log: list[str] = []
     captured: dict[str, object] = {}
@@ -561,6 +568,7 @@ def _capture_test_run(monkeypatch: pytest.MonkeyPatch) -> tuple[list[str], dict[
     monkeypatch.setattr(dbctl, "restart_pooler", restart_pooler)
     monkeypatch.setattr(dbctl, "owner_url", lambda: "OWNER-URL")
     monkeypatch.setattr(dbctl, "runtime_url", lambda: "RUNTIME-URL")
+    monkeypatch.setattr(dbctl, "app_key_env", lambda: dict(_FAKE_APP_KEYS))
 
     calls: list[tuple[list[str], dict[str, str]]] = []
 
@@ -604,6 +612,7 @@ def test_db_test_gives_the_application_only_the_pooled_runtime_url(
         "PEBBLE_TEST_RUNTIME_URL": "RUNTIME-URL",
         "PEBBLE_TEST_POOLER_RESTARTED_AT": "T0",
         "PEBBLE_DATABASE_URL": "RUNTIME-URL",
+        **_FAKE_APP_KEYS,
     }
     assert "PEBBLE_MIGRATION_DATABASE_URL" not in str(captured["env"])
 
@@ -636,6 +645,7 @@ def test_db_check_is_non_destructive_and_runs_both_suites(monkeypatch: pytest.Mo
         "PEBBLE_TEST_RUNTIME_URL": "RUNTIME-URL",
         "PEBBLE_TEST_POOLER_RESTARTED_AT": "T0",
         "PEBBLE_DATABASE_URL": "RUNTIME-URL",
+        **_FAKE_APP_KEYS,
     }
 
 
@@ -672,3 +682,41 @@ def test_other_commands_still_inherit_the_full_environment(
 ) -> None:
     monkeypatch.setenv("PEBBLE_MIGRATION_DATABASE_URL", "OWNER-MIGRATION-URL")
     assert dbctl._child_env()["PEBBLE_MIGRATION_DATABASE_URL"] == "OWNER-MIGRATION-URL"
+
+
+def test_application_keys_are_three_separate_git_ignored_secret_files() -> None:
+    # T3 (N5): generated like the passwords (secrets.token_urlsafe(32), never replaced) and
+    # handed to the test process only through its environment.
+    assert dict(dbctl.APP_KEY_FILES) == {
+        "PEBBLE_RATE_LIMIT_HMAC_KEY": dbctl.SECRETS_DIR / "rate_limit_hmac_key",
+        "PEBBLE_EMAIL_TOKEN_KEY": dbctl.SECRETS_DIR / "email_token_key",
+        "PEBBLE_CSRF_KEY": dbctl.SECRETS_DIR / "csrf_key",
+    }
+    assert len(set(dbctl.APP_KEY_FILES.values())) == 3
+
+
+def test_ensure_secrets_creates_missing_application_keys_without_replacing_any(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    secrets_dir = tmp_path / ".secrets"
+    monkeypatch.setattr(dbctl, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(dbctl, "SECRETS_DIR", secrets_dir)
+    monkeypatch.setattr(dbctl, "PGBOUNCER_AUTH_DIR", secrets_dir / "pgbouncer")
+    monkeypatch.setattr(dbctl, "PGBOUNCER_USERLIST", secrets_dir / "pgbouncer" / "userlist.txt")
+    for name in ("ADMIN_PASSWORD_FILE", "OWNER_PASSWORD_FILE", "BACKEND_PASSWORD_FILE"):
+        monkeypatch.setattr(dbctl, name, secrets_dir / name.lower())
+    keys = {env: secrets_dir / path.name for env, path in dbctl.APP_KEY_FILES.items()}
+    monkeypatch.setattr(dbctl, "APP_KEY_FILES", keys)
+    monkeypatch.setattr(dbctl, "restrict_secrets_dir", lambda: None)
+
+    secrets_dir.mkdir()
+    existing = "kept-existing-key-value-0123456789-abcdefghijkl"
+    keys["PEBBLE_CSRF_KEY"].write_text(existing, encoding="ascii")
+    dbctl.ensure_secrets()
+
+    values = {env: path.read_text(encoding="ascii") for env, path in keys.items()}
+    assert values["PEBBLE_CSRF_KEY"] == existing
+    for env in ("PEBBLE_RATE_LIMIT_HMAC_KEY", "PEBBLE_EMAIL_TOKEN_KEY"):
+        assert len(values[env]) == 43
+    assert len(set(values.values())) == 3
+    assert dbctl.app_key_env() == values

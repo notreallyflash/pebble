@@ -56,6 +56,13 @@ SECRETS_DIR = REPO_ROOT / "infra" / "local" / ".secrets"
 ADMIN_PASSWORD_FILE = SECRETS_DIR / "postgres_admin_password"
 OWNER_PASSWORD_FILE = SECRETS_DIR / "pebble_owner_password"
 BACKEND_PASSWORD_FILE = SECRETS_DIR / "pebble_backend_password"
+# T3 (N5): the application's three independent authentication keys, local values only.
+# Each file holds secrets.token_urlsafe(32): the URL-safe base64 of 32 random bytes.
+APP_KEY_FILES: Mapping[str, Path] = {
+    "PEBBLE_RATE_LIMIT_HMAC_KEY": SECRETS_DIR / "rate_limit_hmac_key",
+    "PEBBLE_EMAIL_TOKEN_KEY": SECRETS_DIR / "email_token_key",
+    "PEBBLE_CSRF_KEY": SECRETS_DIR / "csrf_key",
+}
 PGBOUNCER_AUTH_DIR = SECRETS_DIR / "pgbouncer"
 PGBOUNCER_USERLIST = PGBOUNCER_AUTH_DIR / "userlist.txt"
 
@@ -315,7 +322,12 @@ def ensure_secrets() -> None:
     PGBOUNCER_AUTH_DIR.mkdir(exist_ok=True)
 
     generated = []
-    for path in (ADMIN_PASSWORD_FILE, OWNER_PASSWORD_FILE, BACKEND_PASSWORD_FILE):
+    for path in (
+        ADMIN_PASSWORD_FILE,
+        OWNER_PASSWORD_FILE,
+        BACKEND_PASSWORD_FILE,
+        *APP_KEY_FILES.values(),
+    ):
         if not path.exists():
             # 256 bits from the OS CSPRNG; URL-safe alphabet, no quoting issues.
             _create_secret_file(path, secrets.token_urlsafe(32))
@@ -327,8 +339,18 @@ def ensure_secrets() -> None:
     restrict_secrets_dir()
     if generated:
         info(f"generated local credential files: {', '.join(generated)} (values not shown)")
-    for path in (ADMIN_PASSWORD_FILE, OWNER_PASSWORD_FILE, BACKEND_PASSWORD_FILE):
+    for path in (
+        ADMIN_PASSWORD_FILE,
+        OWNER_PASSWORD_FILE,
+        BACKEND_PASSWORD_FILE,
+        *APP_KEY_FILES.values(),
+    ):
         read_secret(path)
+
+
+def app_key_env() -> dict[str, str]:
+    """The application's authentication keys, for the test process environment only."""
+    return {name: read_secret(path) for name, path in APP_KEY_FILES.items()}
 
 
 def database_url(role: str, password: str, port: int) -> str:
@@ -688,6 +710,7 @@ def cmd_test(args: argparse.Namespace) -> None:
         TEST_RUNTIME_URL_ENV: runtime,
         TEST_POOLER_RESTARTED_ENV: restarted_at,
         APP_RUNTIME_URL_ENV: runtime,
+        **app_key_env(),
     }
     _pytest(list(DATABASE_TEST_PATHS), env, args.pytest_args)
 

@@ -19,11 +19,11 @@ import os
 from collections.abc import Iterator
 
 import pytest
-from pydantic import SecretStr
 from sqlalchemy import URL, Engine, create_engine, make_url
 from sqlalchemy.pool import NullPool
 
 from app.config import Settings
+from tests.settings_support import make_settings
 
 APP_URL_ENV = "PEBBLE_DATABASE_URL"
 OWNER_URL_ENV = "PEBBLE_TEST_OWNER_URL"
@@ -62,7 +62,7 @@ def owner_url() -> URL:
 
 @pytest.fixture
 def settings(app_database_url: str) -> Settings:
-    return Settings(database_url=SecretStr(app_database_url))
+    return make_settings(app_database_url)
 
 
 @pytest.fixture
