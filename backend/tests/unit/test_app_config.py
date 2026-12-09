@@ -1,4 +1,5 @@
-"""Application settings: runtime URL only, validated without ever echoing it (T2 Q5)."""
+"""Application settings: runtime URL only, validated without ever echoing it (T2 Q5), and
+the three independent authentication keys (T3 N5)."""
 
 from __future__ import annotations
 
@@ -12,11 +13,20 @@ from app.config import (
     DEFAULT_POOL_SIZE,
     DEFAULT_POOL_TIMEOUT_SECONDS,
     Settings,
+    decode_key,
     load_settings,
 )
+from tests.settings_support import TEST_KEY_ENV, TEST_KEYS, make_settings
 
 SENTINEL = "unit-test-password-must-never-appear-0123456789"
 VALID = f"postgresql+psycopg://pebble_backend:{SENTINEL}@127.0.0.1:56433/pebble"
+
+
+@pytest.fixture(autouse=True)
+def _test_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Runs after the unit suite's autouse fixture has removed every PEBBLE_* variable.
+    for name, value in TEST_KEY_ENV.items():
+        monkeypatch.setenv(name, value)
 
 
 def _error_text(excinfo: pytest.ExceptionInfo[ValidationError]) -> str:
@@ -70,7 +80,7 @@ def test_invalid_runtime_urls_are_refused_without_echoing_them(
 
 def test_validation_errors_hide_the_input_even_for_direct_construction() -> None:
     with pytest.raises(ValidationError) as excinfo:
-        Settings(database_url=SecretStr(VALID.replace("pebble_backend", "pebble_owner")))
+        make_settings(VALID.replace("pebble_backend", "pebble_owner"))
     assert SENTINEL not in _error_text(excinfo)
     assert "input_value" not in _error_text(excinfo)
 
@@ -108,8 +118,66 @@ def test_settings_model_has_only_the_runtime_database_url() -> None:
         "db_pool_size",
         "db_pool_timeout_seconds",
         "db_connect_timeout_seconds",
+        "rate_limit_hmac_key",
+        "email_token_key",
+        "csrf_key",
+        "hibp_enabled",
+        "hibp_base_url",
+        "web_origins",
     }
     assert not any("migration" in name or "owner" in name for name in fields)
+
+
+def test_no_browser_origin_is_trusted_by_default() -> None:
+    assert make_settings(VALID).web_origins == ()
+
+
+def test_web_origins_are_read_comma_separated_and_deduplicated(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("PEBBLE_DATABASE_URL", VALID)
+    monkeypatch.setenv(
+        "PEBBLE_WEB_ORIGINS",
+        "https://app.example.com, http://localhost:5173,https://app.example.com",
+    )
+    assert load_settings().web_origins == ("https://app.example.com", "http://localhost:5173")
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "https://app.example.com",
+        "https://app.example.com:8443",
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://[::1]:5173",
+    ],
+)
+def test_exact_origins_are_accepted(origin: str) -> None:
+    assert make_settings(VALID, web_origins=(origin,)).web_origins == (origin,)
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "*",
+        "https://*.example.com",
+        "https://app.example.com/",
+        "https://app.example.com/path",
+        "https://app.example.com?x=1",
+        "https://user@app.example.com",
+        "https://App.Example.com",
+        "https://app.example.com:443",  # a browser never sends the default port
+        "http://app.example.com",  # plain http only for loopback development
+        "app.example.com",
+        "null",
+        "ftp://app.example.com",
+        "https://app.example.com:99999",
+    ],
+)
+def test_inexact_or_insecure_origins_are_refused(origin: str) -> None:
+    with pytest.raises(ValidationError):
+        make_settings(VALID, web_origins=(origin,))
 
 
 def test_migration_owner_url_in_the_environment_is_never_loaded(
@@ -181,3 +249,92 @@ def test_url_query_cannot_redirect_or_reconfigure_the_connection(
 def test_tls_query_options_are_allowed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PEBBLE_DATABASE_URL", f"{VALID}?sslmode=require&channel_binding=require")
     assert load_settings().database_url.get_secret_value().endswith("channel_binding=require")
+
+
+# ------------------------------------------------------------- N5: authentication keys
+
+KEY_ENV_NAMES = ("PEBBLE_RATE_LIMIT_HMAC_KEY", "PEBBLE_EMAIL_TOKEN_KEY", "PEBBLE_CSRF_KEY")
+
+
+def test_keys_load_from_the_environment_as_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PEBBLE_DATABASE_URL", VALID)
+    settings = load_settings()
+    for name in ("rate_limit_hmac_key", "email_token_key", "csrf_key"):
+        value = getattr(settings, name)
+        assert isinstance(value, SecretStr)
+        assert len(decode_key(value)) == 32
+        assert TEST_KEYS[name] not in repr(settings)
+        assert TEST_KEYS[name] not in str(settings.model_dump())
+
+
+@pytest.mark.parametrize("missing", KEY_ENV_NAMES)
+def test_startup_fails_when_a_key_is_missing(monkeypatch: pytest.MonkeyPatch, missing: str) -> None:
+    monkeypatch.setenv("PEBBLE_DATABASE_URL", VALID)
+    monkeypatch.delenv(missing)
+    with pytest.raises(ValidationError) as excinfo:
+        load_settings()
+    assert missing.removeprefix("PEBBLE_").lower() in _error_text(excinfo)
+    assert "missing" in _error_text(excinfo)
+
+
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        ("c2hvcnQta2V5LW9ubHktMjMtYnl0ZXM", "at least 32 bytes"),  # 23 bytes
+        ("A" * 43, "does not look random"),
+        ("not base64! " + "x" * 40, "URL-safe base64"),
+        ("abc+def/" * 6, "URL-safe base64"),  # standard alphabet, not URL-safe
+        ("", "URL-safe base64"),
+        ("Qd3m6-E6bmUUHkOdrEOpO0okgA5KGes5jmWtyCFu0R0\n", "URL-safe base64"),
+    ],
+)
+@pytest.mark.parametrize("name", KEY_ENV_NAMES)
+def test_short_or_malformed_keys_are_refused_without_echoing_them(
+    monkeypatch: pytest.MonkeyPatch, name: str, value: str, message: str
+) -> None:
+    monkeypatch.setenv("PEBBLE_DATABASE_URL", VALID)
+    monkeypatch.setenv(name, value)
+    with pytest.raises(ValidationError) as excinfo:
+        load_settings()
+    assert message in _error_text(excinfo)
+    if value:
+        assert value not in _error_text(excinfo)
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("rate_limit_hmac_key", "email_token_key"),
+        ("email_token_key", "csrf_key"),
+        ("rate_limit_hmac_key", "csrf_key"),
+    ],
+)
+def test_keys_must_be_independent(first: str, second: str) -> None:
+    with pytest.raises(ValidationError) as excinfo:
+        make_settings(VALID, **{second: SecretStr(TEST_KEYS[first])})
+    assert "must all be different" in _error_text(excinfo)
+    assert TEST_KEYS[first] not in _error_text(excinfo)
+
+
+def test_padded_and_unpadded_keys_decode_identically() -> None:
+    unpadded = TEST_KEYS["csrf_key"]
+    padded = unpadded + "="
+    assert decode_key(SecretStr(unpadded)) == decode_key(SecretStr(padded))
+    assert len(decode_key(SecretStr(padded))) == 32
+
+
+def test_breached_password_check_defaults_and_https_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("PEBBLE_DATABASE_URL", VALID)
+    settings = load_settings()
+    assert settings.hibp_enabled is True
+    assert settings.hibp_base_url == "https://api.pwnedpasswords.com"
+    for bad in (
+        "http://api.pwnedpasswords.com",
+        "https://user:pw@api.pwnedpasswords.com",
+        "https://api.pwnedpasswords.com/?x=1",
+        "ftp://example.com",
+    ):
+        with pytest.raises(ValidationError):
+            make_settings(VALID, hibp_base_url=bad)

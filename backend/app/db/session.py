@@ -13,6 +13,14 @@
   handlers and the client receives an error, never a success. Tests prove this.
 * No connection is checked out until the first statement; requests that never touch the
   database never use the pool.
+* Authentication (T3 B2): the presented credential is checked from headers alone first
+  (``app.auth.transport``: cookie or bearer, Origin, CSRF). If one remains, the session lookup
+  is the first statement of the request transaction, on the request's single connection, and
+  the verified identity is bound immediately after it, before the endpoint runs. The sliding
+  idle refresh runs after the endpoint, as the last statement before commit. The outcome
+  is kept in ``session.info``; endpoints that require a caller use ``CurrentSession``
+  (``app.auth.dependencies``), which raises the recorded problem. A request without a valid
+  credential runs without identity (``app.current_user_id()`` is NULL).
 """
 
 from __future__ import annotations
@@ -20,7 +28,7 @@ from __future__ import annotations
 import inspect
 import logging
 from collections.abc import Callable, Iterator
-from typing import Annotated, Any
+from typing import Annotated, Any, Final
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.dependencies.models import Dependant
@@ -28,10 +36,15 @@ from fastapi.routing import iter_route_contexts
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.db.identity import VerifiedIdentity, bind_identity, get_verified_identity
+from app.auth.runtime import AuthState, presented_credential
+from app.auth.sessions import find_session, refresh_session
+from app.auth.transport import CredentialCheck, unauthenticated
+from app.db.identity import bind_identity
 from app.errors import database_error_summary
 
 logger = logging.getLogger("pebble.db")
+
+AUTH_STATE: Final = "pebble.auth_state"
 
 
 class DatabaseNotReadyError(RuntimeError):
@@ -66,15 +79,34 @@ def _rollback_quietly(session: Session) -> None:
         )
 
 
+def _authenticate(session: Session, check: CredentialCheck) -> AuthState:
+    if check.credential is None:
+        return AuthState(problem=check.problem)
+    found = find_session(session.connection(), check.credential)
+    if found is None:
+        return AuthState(problem=unauthenticated())
+    bind_identity(session, found.identity)
+    return AuthState(session=found)
+
+
+def auth_state(session: Session) -> AuthState:
+    state = session.info.get(AUTH_STATE)
+    return state if isinstance(state, AuthState) else AuthState()
+
+
 def request_session(
     request: Request,
-    identity: Annotated[VerifiedIdentity | None, Depends(get_verified_identity)],
+    check: Annotated[CredentialCheck, Depends(presented_credential)],
 ) -> Iterator[Session]:
     session = _session_factory(request)()
     try:
-        bind_identity(session, identity)
         session.begin()
+        state = _authenticate(session, check)
+        session.info[AUTH_STATE] = state
         yield session
+        if state.session is not None:
+            # Last statement before commit: after any account lock the endpoint took.
+            refresh_session(session.connection(), state.session)
         session.commit()
     except BaseException:
         _rollback_quietly(session)

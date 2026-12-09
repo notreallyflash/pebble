@@ -2,19 +2,19 @@
 
 Python service: business rules, authorisation, validation, financial calculations, transaction-safe operations, and the OpenAPI contract for both clients ([system architecture](../docs/architecture/system-architecture.md#backend)). It uses FastAPI, SQLAlchemy 2.x and Alembic on PostgreSQL (Neon when hosted), with first-party, backend-managed authentication ([architecture transition record](../docs/architecture/architecture-transition-2026-12-08.md)).
 
-**Status (2026-12-09):** T1 was accepted and merged through PR #9 (`95679b0`). **T2, the application foundation, is implemented locally on `t2/backend-foundation` and awaiting review and a GitHub CI run.** There is no authentication, no application table and no business endpoint yet.
+**Status (2026-12-09):** T1 was accepted and merged through PR #9 (`95679b0`); T2, the application foundation, through PR #10 (`f90c1d6`). **T3, first-party authentication, is in progress on `t3/auth-foundation`:** batch B1 (the `app_auth` schema, primitives and configuration) is implemented locally. There is no authentication endpoint, no application table in `app` and no business endpoint yet.
 
 | Phase | Scope | State |
 |---|---|---|
 | T1 | Python 3.13 project with SQLAlchemy 2.0, Alembic and psycopg 3; the forward-only Alembic baseline; unit and database test suites; the local PostgreSQL 17, PgBouncer and Mailpit stack (root `compose.yaml`, `infra/`) | Accepted (PR #9) |
-| T2 | FastAPI application foundation (`app/`): settings, runtime engine and startup role guard, request transaction lifecycle, problem details, liveness health, idempotency and money helpers, committed OpenAPI document | Implemented locally; awaiting review and CI |
-| T3 | First-party authentication with server-side sessions | Planned |
+| T2 | FastAPI application foundation (`app/`): settings, runtime engine and startup role guard, request transaction lifecycle, problem details, liveness health, idempotency and money helpers, committed OpenAPI document | Accepted (PR #10) |
+| T3 | First-party authentication with server-side sessions | In progress: B1 (schema, primitives, configuration) implemented locally |
 
 ## Contents
 
 | Path | Purpose | Since |
 |---|---|---|
-| `pyproject.toml`, `uv.lock` | Python 3.13 project (`requires-python >=3.13,<3.14`); runtime dependencies SQLAlchemy 2.0, Alembic, psycopg 3 (T1), FastAPI, pydantic-settings and uvicorn (T2); development tools pytest, ruff, mypy (strict) and httpx (T2, test client). Everything is locked. `opentelemetry-api` arrives only as a required dependency of FastAPI 0.166 and is not used | T1, T2 |
+| `pyproject.toml`, `uv.lock` | Python 3.13 project (`requires-python >=3.13,<3.14`); runtime dependencies SQLAlchemy 2.0, Alembic, psycopg 3 (T1), FastAPI, pydantic-settings and uvicorn (T2); argon2-cffi, email-validator and httpx (T3; httpx moved from the development group, where it served the test client, for the breached-password check); development tools pytest, ruff and mypy (strict). Everything is locked. `opentelemetry-api` arrives only as a required dependency of FastAPI 0.166 and is not used | T1, T2 |
 | `.python-version` | `3.13`, so uv selects Python 3.13 even if another version is the system default | T1 |
 | `alembic.ini` | Alembic configuration. It contains **no database URL** | T1 |
 | `migrations/env.py` | Reads `PEBBLE_MIGRATION_DATABASE_URL`, refuses any login other than a non-superuser `pebble_owner` and any pooled URL (PgBouncer port 56433, Neon `-pooler` hosts), and runs online only | T1 |
@@ -26,6 +26,8 @@ Python service: business rules, authorisation, validation, financial calculation
 | `app/errors.py`, `app/api/health.py`, `app/main.py` | Problem details, liveness endpoint, app factory and lifespan | T2 |
 | `app/idempotency.py`, `app/money.py` | Idempotency and money helpers (no callers yet) | T2 |
 | `app/openapi_export.py`, `openapi.json` | Deterministic OpenAPI export and the committed document | T2 |
+| `app/auth/` | Authentication primitives: tokens and keyed derivations, email normalisation, password policy and Argon2id, breached-password check, database rate limits (B1; no endpoint yet) | T3 |
+| `migrations/versions/20261209_9dc99c11277d_auth_schema.py` | The six `app_auth` tables and their exact runtime grants | T3 |
 | `tests/unit/` | Migration policy, local-runner safety, application units, security regressions, OpenAPI and CI workflow checks (no database needed) | T1, T2 |
 | `tests/database/` | Roles, privileges, default privileges, `app.current_user_id()`, PgBouncer authentication, pooling isolation and runtime timeouts, as the real logins | T1 |
 | `tests/integration/` | The application against the local stack: startup guard, transaction lifecycle and identity isolation through PgBouncer, timeouts, pool exhaustion, privilege boundaries | T2 |
@@ -46,7 +48,7 @@ npm run openapi:check                  # fail if backend/openapi.json is stale
 
 Pass pytest options through both npm and the runner with two `--`: `npm run db:test -- -- tests/integration -k identity`.
 
-To run the server locally (not needed for tests), export the runtime URL from the generated credentials yourself and start uvicorn: `PEBBLE_DATABASE_URL=postgresql+psycopg://pebble_backend:<password>@127.0.0.1:56433/pebble uv run --locked --directory backend uvicorn app.main:create_app --factory --no-access-log` (the access log would print raw paths and query strings). Never put the owner's URL in `PEBBLE_DATABASE_URL`; the settings refuse it.
+To run the server locally (not needed for tests), export the runtime URL and the three authentication keys (`PEBBLE_RATE_LIMIT_HMAC_KEY`, `PEBBLE_EMAIL_TOKEN_KEY`, `PEBBLE_CSRF_KEY`, from the files of the same names in `infra/local/.secrets/`) yourself, optionally the Web app's origin (`PEBBLE_WEB_ORIGINS=http://localhost:5173`), and start uvicorn: `PEBBLE_DATABASE_URL=postgresql+psycopg://pebble_backend:<password>@127.0.0.1:56433/pebble uv run --locked --directory backend uvicorn app.main:create_app --factory --no-access-log --no-proxy-headers`. The access log would print raw paths and query strings. `--no-proxy-headers` is required (N6): uvicorn otherwise trusts `X-Forwarded-For` from `127.0.0.1`, and rate limits would key on a client-chosen address. Never put the owner's URL in `PEBBLE_DATABASE_URL`; the settings refuse it.
 
 The local stack, credentials and every `db:*` command are described in [CONTRIBUTING](../docs/CONTRIBUTING.md#local-database). The test suites are described in [tests/README.md](../tests/README.md).
 
@@ -88,7 +90,49 @@ New revision: `uv run --locked --directory backend alembic revision -m "short de
 
 **OpenAPI.** `npm run openapi` writes `backend/openapi.json` (sorted keys, two-space indent, LF, UTF-8, trailing newline); `npm run openapi:check` and CI fail on any byte difference. Generation needs no settings or database.
 
-**Not in T2:** authentication and sessions (T3), application tables, RLS policies and RLS isolation tests (M4), financial models and endpoints (M5), a readiness endpoint, hosted deployment (T6, after O21).
+## Authentication foundation (T3, in progress)
+
+B1 adds the `app_auth` schema (revision `9dc99c11277d`) and the building blocks; B2 adds sessions, transport and sign-in; B3 adds registration, verification, reset, change password and the email outbox. Decisions: [transition record §10](../docs/architecture/architecture-transition-2026-12-08.md#10-outstanding-technical-decisions).
+
+**Keys.** The application needs three independent secrets, each the URL-safe base64 of at least 32 random bytes (`python -c "import secrets; print(secrets.token_urlsafe(32))"`): `PEBBLE_RATE_LIMIT_HMAC_KEY`, `PEBBLE_EMAIL_TOKEN_KEY` and `PEBBLE_CSRF_KEY`. Startup fails if one is missing, short, malformed or equal to another. Locally, `npm run db:up`, `db:migrate` and `db:test` create them in `infra/local/.secrets/` when missing (never replacing existing ones) and pass them only to the test process. Rotating a key invalidates what it protects: outstanding email links (email-token key), CSRF tokens and therefore Web requests until the page reloads (CSRF key), and current rate-limit windows (rate-limit key). There is no rotation mechanism in the MVP.
+
+**Email addresses.** The submitted address is normalised to NFC and otherwise stored exactly as submitted (no trimming, lower-casing, IDNA encoding or rewriting of dots, plus-tags or aliases); leading or trailing whitespace and control or format characters are refused, not repaired; `email-validator` validates without DNS checks; uniqueness is case-insensitive through `citext`, and lookups compare with `CAST(:email AS public.citext)`.
+
+**Passwords.** NFC is the only transformation, applied identically when a password is set and verified; length is 15 to 128 code points after NFC; nothing is trimmed; any Unicode is allowed; a password equal to the email is refused. Hashes are Argon2id (19 MiB, t = 2, p = 1), at most two at a time per process; an unknown account still costs one verification against a dummy hash. The breached-password check sends five SHA-1 characters to the Pwned Passwords range API (`PEBBLE_HIBP_ENABLED`, `PEBBLE_HIBP_BASE_URL`), stops waiting after two seconds and accepts the password if the service is unavailable.
+
+**Tokens.** Session tokens are 256 random bits; only their SHA-256 is stored. Email tokens are never stored: the row holds a random seed and the token's SHA-256, and the token is re-derived from the seed with the email-token key when the email is sent. The CSRF token is an HMAC of the session token's digest.
+
+**Rate limits.** Fixed windows in `app_auth.rate_limits`, aligned to database time, keyed by HMACs of the email, email and IP, IP or account; one atomic upsert per limit. Callers commit the attempt in its own transaction before verifying a password.
+
+**Sessions and transport (B2).** Routes under `/v1/auth`:
+
+| Route | Purpose |
+|---|---|
+| `POST /web/sign-in` | Web only: exact allowed `Origin` required (login CSRF), no `Authorization`; sets `__Host-pebble_session` (`Secure; HttpOnly; SameSite=Strict; Path=/`, no `Domain`, `Max-Age` 7 days) and returns the CSRF token, never the session token |
+| `POST /android/sign-in` | Android only: refused with `Origin`, any `Sec-Fetch-*` header, a session cookie or `Authorization`; returns the opaque bearer token once; no cookie |
+| `GET /session` | The account and session; the CSRF token for cookie sessions |
+| `DELETE /session` | Sign-out: revokes the current session only and clears the cookie; idempotent, but Origin and CSRF rules still apply |
+| `POST /sessions/revoke-others` | Revokes every other session of the account, keeping the current one |
+
+- **Lifetimes:** Web idle 12 h, absolute 7 days; Android idle 30 days, absolute 90 days. `last_seen_at` is written at most every 15 minutes, as the last statement before commit, and the idle expiry slides to `LEAST(now() + idle, absolute)`. At most 10 active sessions per account: under the account lock, the least recently used beyond the newest 9 are revoked (`session_cap`) before a new one is inserted; sign-in never fails because of the cap.
+- **Transport:** the session type is fixed by the sign-in route. A Web session is accepted only from the cookie, an Android session only from `Authorization: Bearer`; a cookie with any `Authorization` header is `400 ambiguous-credentials`; a bearer request with browser markers is `400 wrong-transport`. Every unsafe cookie request needs an exactly allowed `Origin`, no contradicting `Sec-Fetch-Site` (an extra check, never enough alone) and `X-CSRF-Token`; failures are `403`.
+- **Identity:** the request transaction looks the session up as its first statement, on its only connection, and binds the account with the transaction-local `set_config` before the endpoint runs. Endpoints that need a caller declare `CurrentSession` (`app.auth.dependencies`). A missing, unknown, expired, revoked or wrong-transport session, or a disabled or unverified account, is the generic `401 unauthenticated`.
+- **Sign-in (N3):** rate-limit transaction (committed), read transaction, Argon2 on no connection, final transaction. The final transaction locks the account row, then re-reads the account state and credential version in a separate statement (a fresh READ COMMITTED snapshot after the lock), so a password reset or change that commits meanwhile always wins (correction B). Wrong password, unknown email, invalid address, over-long password and disabled account are the same `401 invalid-credentials`; only the correct password of an unverified account is `403 email-not-verified`. Over-long passwords and invalid addresses cost no Argon2. A blocked attempt is `429` with `Retry-After` and costs no lookup or hashing.
+- **Rate-limit IP subject:** the IPv4 address, or the IPv6 /64 (one subscriber or instance usually holds a whole /64).
+- **CORS:** exact configured origins only (`PEBBLE_WEB_ORIGINS`, none by default), with credentials; allowed request headers are `Content-Type` and `X-CSRF-Token`, so a browser cannot send `Authorization`.
+- **Public routes (binding for B3).** Transport problems (ambiguous credentials, a bearer token
+from a browser, a refused Origin or CSRF token, an unknown session) are only *recorded* by the
+request session; `CurrentSession` raises them. A route that does not declare
+`CurrentSession` never sees them: a refused cookie request simply runs without identity. The
+unauthenticated B3 routes (registration, email verification, verification resend, password
+reset request and completion) must therefore enforce the browser rules themselves, as Web
+sign-in does: a request carrying `Origin` must carry exactly an allowed one, a request marked
+`Sec-Fetch-Site: cross-site` or `none` is refused, and neither may rely on
+`CurrentSession`. Requests without browser markers (the Android app) are not subject to
+Origin checks, and CSRF tokens do not apply because there is no session.
+- **Lock order:** every transaction that changes an account's credential or sessions locks the account row first. B3 (password reset and change) must follow it.
+
+**Not in T2:** application tables, RLS policies and RLS isolation tests (M4), financial models and endpoints (M5), a readiness endpoint, hosted deployment (T6, after O21).
 
 ## Planned (not implemented)
 

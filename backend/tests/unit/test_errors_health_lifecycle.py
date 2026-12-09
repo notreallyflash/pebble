@@ -210,13 +210,9 @@ class FakeEngine:
 
 
 def _settings() -> Any:
-    from pydantic import SecretStr
+    from tests.settings_support import make_settings
 
-    from app.config import Settings
-
-    return Settings(
-        database_url=SecretStr("postgresql+psycopg://pebble_backend:pw@127.0.0.1:56433/pebble")
-    )
+    return make_settings("postgresql+psycopg://pebble_backend:pw@127.0.0.1:56433/pebble")
 
 
 def test_startup_is_refused_when_the_role_guard_fails(monkeypatch: pytest.MonkeyPatch) -> None:
