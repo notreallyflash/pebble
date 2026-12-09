@@ -123,8 +123,61 @@ def test_settings_model_has_only_the_runtime_database_url() -> None:
         "csrf_key",
         "hibp_enabled",
         "hibp_base_url",
+        "web_origins",
     }
     assert not any("migration" in name or "owner" in name for name in fields)
+
+
+def test_no_browser_origin_is_trusted_by_default() -> None:
+    assert make_settings(VALID).web_origins == ()
+
+
+def test_web_origins_are_read_comma_separated_and_deduplicated(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("PEBBLE_DATABASE_URL", VALID)
+    monkeypatch.setenv(
+        "PEBBLE_WEB_ORIGINS",
+        "https://app.example.com, http://localhost:5173,https://app.example.com",
+    )
+    assert load_settings().web_origins == ("https://app.example.com", "http://localhost:5173")
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "https://app.example.com",
+        "https://app.example.com:8443",
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://[::1]:5173",
+    ],
+)
+def test_exact_origins_are_accepted(origin: str) -> None:
+    assert make_settings(VALID, web_origins=(origin,)).web_origins == (origin,)
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "*",
+        "https://*.example.com",
+        "https://app.example.com/",
+        "https://app.example.com/path",
+        "https://app.example.com?x=1",
+        "https://user@app.example.com",
+        "https://App.Example.com",
+        "https://app.example.com:443",  # a browser never sends the default port
+        "http://app.example.com",  # plain http only for loopback development
+        "app.example.com",
+        "null",
+        "ftp://app.example.com",
+        "https://app.example.com:99999",
+    ],
+)
+def test_inexact_or_insecure_origins_are_refused(origin: str) -> None:
+    with pytest.raises(ValidationError):
+        make_settings(VALID, web_origins=(origin,))
 
 
 def test_migration_owner_url_in_the_environment_is_never_loaded(

@@ -16,11 +16,16 @@ database suite: `npm run db:test` (or `npm run db:check`). To run only these:
   Commit, rollback and a
   failed commit are observed from another session with `LISTEN`/`NOTIFY`; statement and lock
   timeouts and pool exhaustion map to 503 problems.
+- `test_auth_sessions.py` (T3 B2): sign-in on both routes, transport separation, Origin and
+  CSRF, generic failures, rate limits before Argon2, session expiry and refresh, sign-out, identity
+  binding and connection discipline, through the real application.
+- `test_auth_races.py` (T3 B2): the session cap and the reset-versus-sign-in re-check under
+  concurrency, on separate real connections, waiting on database lock facts rather than sleeps.
 - `test_security_boundaries.py`: the test process has no `PEBBLE_MIGRATION_DATABASE_URL`, and the
   owner password is held only by `PEBBLE_TEST_OWNER_URL` (for the owner fixtures); privileged statements
   fail as bare 500 problems without database details and leave nothing behind; the pool is
   healthy afterwards.
 
-Every statement is read-only, refused, or rolled back; nothing persists. The owner login is
+In the T2 tests every statement is read-only, refused, or rolled back; nothing persists. The T3 tests commit random `@example.com` accounts, their sessions and rate-limit rows for random test IPs as the runtime role, and delete exactly those rows afterwards. The owner login is
 used only for direct catalog checks and to listen for notifications. RLS isolation of
 application data is not tested here yet: T2 has no application tables (M4).

@@ -8,9 +8,11 @@ URLs to pytest through the process environment only:
   observing commits from outside (LISTEN, advisory locks). It is in this test process's
   environment, but application code never reads it (no settings field; unit-tested).
 
-These tests never create tables, run migrations or write persistent data. Commit versus
-rollback is observed with NOTIFY, which is delivered only when the sending transaction
-commits and leaves nothing behind.
+These tests never create tables or run migrations. The T2 lifecycle tests write nothing:
+commit versus rollback is observed with NOTIFY, which is delivered only when the sending
+transaction commits and leaves nothing behind. The T3 authentication tests commit rows in
+``app_auth`` as the runtime role (random ``@example.com`` accounts, their sessions, and
+rate-limit rows for random test IPs) and delete exactly those rows afterwards.
 """
 
 from __future__ import annotations

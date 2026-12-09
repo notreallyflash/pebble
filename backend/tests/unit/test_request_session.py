@@ -7,8 +7,7 @@ dependency is exercised end to end through the real application and exception ha
 
 from __future__ import annotations
 
-import inspect
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from typing import Any
 from uuid import UUID
 
@@ -21,8 +20,8 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.exc import InvalidRequestError, OperationalError
 from sqlalchemy.orm import Session
 
-from app.db.identity import VerifiedIdentity, bind_identity, get_verified_identity
-from app.db.session import DbSession, create_session_factory, request_session
+from app.db.identity import VerifiedIdentity, bind_identity
+from app.db.session import DbSession, auth_state, create_session_factory, request_session
 from app.errors import PROBLEM_MEDIA_TYPE, Problem
 from app.main import create_app
 
@@ -243,50 +242,45 @@ def test_sessions_are_configured_against_reloads_outside_the_transaction() -> No
 # --------------------------------------------------------------------------- identity
 
 
-class FakeConnection:
+class ExecutingSession(Session):
+    """A real Session whose statements are recorded instead of sent."""
+
     def __init__(self) -> None:
+        super().__init__(autobegin=False)
         self.statements: list[tuple[str, dict[str, Any]]] = []
 
-    def execute(self, statement: Any, params: dict[str, Any]) -> None:
+    def execute(self, statement: Any, params: Any = None, **_kw: Any) -> Any:
         self.statements.append((str(statement), params))
+        return None
 
 
-def _fire_after_begin(session: Session) -> FakeConnection:
-    connection = FakeConnection()
-    session.dispatch.after_begin(session, None, connection)
-    return connection
-
-
-def test_verified_identity_is_set_transaction_locally_on_begin() -> None:
-    session = Session()
+def test_verified_identity_is_set_transaction_locally_inside_the_transaction() -> None:
+    session = ExecutingSession()
+    session.begin()
     bind_identity(session, VerifiedIdentity(USER))
-    connection = _fire_after_begin(session)
-    assert connection.statements == [
+    assert session.statements == [
         (
             "SELECT pg_catalog.set_config('pebble.user_id', :user_id, true)",
             {"user_id": str(USER)},
         )
     ]
+    session.rollback()
 
 
-def test_no_identity_sets_nothing() -> None:
-    session = Session()
-    bind_identity(session, None)
-    assert _fire_after_begin(session).statements == []
+def test_identity_is_never_bound_outside_a_transaction() -> None:
+    session = ExecutingSession()
+    with pytest.raises(RuntimeError, match="inside the request transaction"):
+        bind_identity(session, VerifiedIdentity(USER))
+    assert session.statements == []
 
 
-def test_identity_is_bound_per_session_never_to_the_factory() -> None:
-    factory = create_session_factory(None)  # type: ignore[arg-type]
-    first, second = factory(), factory()
-    bind_identity(first, VerifiedIdentity(USER))
-    assert len(_fire_after_begin(first).statements) == 1
-    assert _fire_after_begin(second).statements == []
-
-
-@pytest.mark.parametrize("bad", [str(USER), USER.int, {"user_id": str(USER)}])
+@pytest.mark.parametrize("bad", [str(USER), USER.int, {"user_id": str(USER)}, None])
 def test_only_a_typed_verified_identity_is_accepted(bad: Any) -> None:
+    session = ExecutingSession()
+    session.begin()
     with pytest.raises(TypeError):
-        bind_identity(Session(), bad)
+        bind_identity(session, bad)
+    assert session.statements == []
 
 
 @pytest.mark.parametrize("bad", [str(USER), None, 42])
@@ -295,29 +289,44 @@ def test_verified_identity_requires_a_uuid(bad: Any) -> None:
         VerifiedIdentity(bad)
 
 
-def test_t2_has_no_authentication_so_identity_is_none() -> None:
-    assert get_verified_identity() is None
-    # It reads nothing from the request: no header, cookie, query or body can supply a user.
-    assert inspect.signature(get_verified_identity).parameters == {}
+def test_requests_without_credentials_run_without_identity_and_send_nothing() -> None:
+    """No credential: no lookup, no identity, and no statement before the endpoint's own.
 
-
-def test_identity_reaches_the_request_session_only_through_the_dependency() -> None:
+    A user ID in headers, cookies or the query string is never an identity source.
+    """
     factory = Factory()
     client = build(factory)
     app: FastAPI = client.app  # type: ignore[assignment]
-    seen: list[Callable[..., Any]] = []
 
     @app.get("/who")
-    def who(session: DbSession) -> dict[str, int]:
-        seen.append(session.dispatch.after_begin)
-        return {"listeners": len(session.dispatch.after_begin)}
+    def who(session: DbSession) -> dict[str, Any]:
+        state = auth_state(session)
+        return {"session": state.session is not None, "problem": state.problem is not None}
 
-    # A user ID in headers or the query string is ignored: identity stays absent.
+    client.cookies.set("user_id", str(USER))
     response = client.get("/who", headers={"X-User-Id": str(USER)}, params={"user_id": str(USER)})
-    assert response.json() == {"listeners": 0}
+    assert response.json() == {"session": False, "problem": False}
+    assert all(not s.in_transaction() for s in factory.sessions)
 
-    app.dependency_overrides[get_verified_identity] = lambda: VerifiedIdentity(USER)
-    assert client.get("/who").json() == {"listeners": 1}
-    app.dependency_overrides.clear()
-    # The next request gets a fresh session with no identity listener.
-    assert client.get("/who").json() == {"listeners": 0}
+
+def test_a_refused_credential_is_recorded_and_never_looked_up() -> None:
+    """Header-level refusals happen before the transaction touches a connection."""
+    factory = Factory()
+    client = build(factory)
+    app: FastAPI = client.app  # type: ignore[assignment]
+
+    @app.get("/who")
+    def who(session: DbSession) -> dict[str, Any]:
+        state = auth_state(session)
+        assert state.session is None and state.problem is not None
+        return {"status": state.problem.status, "slug": state.problem.slug}
+
+    token = "A" * 43
+    both = client.get(
+        "/who",
+        headers={"Authorization": f"Bearer {token}", "Cookie": f"__Host-pebble_session={token}"},
+    )
+    assert both.json() == {"status": 400, "slug": "ambiguous-credentials"}
+    malformed = client.get("/who", headers={"Authorization": "Bearer not-a-token"})
+    assert malformed.json() == {"status": 401, "slug": "unauthenticated"}
+    assert factory.log.count("begin") == 2

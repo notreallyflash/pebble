@@ -204,17 +204,17 @@ def test_no_floating_point_column_types_in_the_application() -> None:
     assert not imported & FLOAT_TYPES
 
 
-def test_verified_identity_is_never_constructed_by_application_code() -> None:
-    """Only the T3 authentication layer may build one; in T2 nothing does."""
+def test_verified_identity_is_built_only_from_a_looked_up_session() -> None:
+    """Only ``app.auth.sessions`` builds one (from a session row found by token digest)."""
     calls = [
-        path.name
+        path.relative_to(APP).as_posix()
         for path, tree in _trees()
         for node in ast.walk(tree)
         if isinstance(node, ast.Call)
         and isinstance(node.func, ast.Name)
         and node.func.id == "VerifiedIdentity"
     ]
-    assert calls == []
+    assert calls == ["auth/sessions.py"]
 
 
 @pytest.mark.parametrize(
@@ -253,3 +253,12 @@ def test_the_session_state_check_catches_forbidden_statements(statement: str) ->
 )
 def test_the_session_state_check_allows_transaction_scoped_statements(statement: str) -> None:
     assert not SESSION_STATE_SQL.search(statement)
+
+
+def test_the_documented_server_command_never_trusts_forwarded_headers() -> None:
+    """N6: uvicorn trusts X-Forwarded-For from 127.0.0.1 unless told not to."""
+    readme = (BACKEND / "README.md").read_text(encoding="utf-8")
+    commands = [line for line in readme.splitlines() if "uvicorn app.main:create_app" in line]
+    assert commands
+    assert all("--no-proxy-headers" in line for line in commands)
+    assert "forwarded_allow_ips" not in " ".join(commands)

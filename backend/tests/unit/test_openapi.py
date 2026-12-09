@@ -211,7 +211,76 @@ def test_the_conformance_check_can_fail() -> None:
     )
 
 
-def test_health_is_the_only_public_operation_in_t2() -> None:
+def test_the_operation_inventory_is_exactly_health_and_the_b2_auth_routes() -> None:
     schema = json.loads(COMMITTED.read_text(encoding="utf-8"))
-    assert set(schema["paths"]) == {"/health"}
-    assert set(schema["paths"]["/health"]) == {"get"}
+    operations = {(method, path) for path, item in schema["paths"].items() for method in item}
+    assert operations == {
+        ("get", "/health"),
+        ("post", "/v1/auth/web/sign-in"),
+        ("post", "/v1/auth/android/sign-in"),
+        ("get", "/v1/auth/session"),
+        ("delete", "/v1/auth/session"),
+        ("post", "/v1/auth/sessions/revoke-others"),
+    }
+
+
+# ------------------------------------------------------------- T3 B2 security
+
+
+def _document() -> dict[str, Any]:
+    document: dict[str, Any] = json.loads(COMMITTED.read_bytes())
+    return document
+
+
+def test_cookie_csrf_and_bearer_schemes_are_declared_distinctly() -> None:
+    schemes = _document()["components"]["securitySchemes"]
+    assert schemes["sessionCookie"] | {"description": ""} == {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "__Host-pebble_session",
+        "description": "",
+    }
+    assert schemes["csrfToken"] | {"description": ""} == {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-CSRF-Token",
+        "description": "",
+    }
+    assert schemes["bearerToken"] | {"description": ""} == {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "opaque",
+        "description": "",
+    }
+
+
+def test_every_auth_operation_declares_its_security() -> None:
+    paths = _document()["paths"]
+    cookie_or_bearer: list[dict[str, list[str]]] = [{"sessionCookie": []}, {"bearerToken": []}]
+    unsafe: list[dict[str, list[str]]] = [
+        {"sessionCookie": [], "csrfToken": []},
+        {"bearerToken": []},
+    ]
+    assert paths["/v1/auth/web/sign-in"]["post"]["security"] == []
+    assert paths["/v1/auth/android/sign-in"]["post"]["security"] == []
+    assert paths["/v1/auth/session"]["get"]["security"] == cookie_or_bearer
+    assert paths["/v1/auth/session"]["delete"]["security"] == unsafe
+    assert paths["/v1/auth/sessions/revoke-others"]["post"]["security"] == unsafe
+    # No compatibility aliases for the B2 draft paths.
+    assert "/v1/auth/sign-out" not in paths
+    assert "/v1/auth/sign-out-other-sessions" not in paths
+    # Every unsafe operation outside the public sign-in routes requires CSRF with the cookie.
+    for path, item in paths.items():
+        for method, operation in item.items():
+            if method in ("post", "put", "patch", "delete") and operation.get("security"):
+                for requirement in operation["security"]:
+                    if "sessionCookie" in requirement:
+                        assert "csrfToken" in requirement, (method, path)
+
+
+def test_no_response_schema_exposes_a_session_token_hash() -> None:
+    text = COMMITTED.read_text(encoding="utf-8")
+    assert "token_hash" not in text
+    android = _document()["components"]["schemas"]["AndroidSignInResponse"]["properties"]
+    web = _document()["components"]["schemas"]["WebSignInResponse"]["properties"]
+    assert "token" in android and "token" not in web
