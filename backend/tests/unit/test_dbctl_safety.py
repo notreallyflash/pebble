@@ -543,3 +543,132 @@ def test_unexpected_bind_errors_raise_instead_of_reporting_free(
     _fake_sockets(monkeypatch, platform, OSError(code, "unexpected"))
     with pytest.raises(dbctl.DbctlError, match="cannot check loopback port 56433"):
         dbctl.port_in_use(56433)
+
+
+# ------------------------------------------- db:test and db:check (T2 integration suite)
+
+
+def _capture_test_run(monkeypatch: pytest.MonkeyPatch) -> tuple[list[str], dict[str, object]]:
+    log: list[str] = []
+    captured: dict[str, object] = {}
+    monkeypatch.setattr(dbctl, "ensure_secrets", lambda: log.append("secrets"))
+    monkeypatch.setattr(dbctl, "require_running", lambda *s: log.append(f"running:{','.join(s)}"))
+
+    def restart_pooler() -> str:
+        log.append("restart")
+        return "T0"
+
+    monkeypatch.setattr(dbctl, "restart_pooler", restart_pooler)
+    monkeypatch.setattr(dbctl, "owner_url", lambda: "OWNER-URL")
+    monkeypatch.setattr(dbctl, "runtime_url", lambda: "RUNTIME-URL")
+
+    calls: list[tuple[list[str], dict[str, str]]] = []
+
+    def fake_pytest(paths: list[str], env: dict[str, str], args: list[str]) -> None:
+        log.append("pytest")
+        calls.append((list(paths), dict(env)))
+        captured.update(paths=list(paths), env=dict(env), args=list(args), calls=calls)
+
+    monkeypatch.setattr(dbctl, "_pytest", fake_pytest)
+    for name in ("compose", "_remove_pgdata_volume", "cmd_migrate", "cmd_bootstrap", "cmd_reset"):
+        monkeypatch.setattr(dbctl, name, _forbidden(name))
+    return log, captured
+
+
+def _forbidden(name: str) -> object:
+    def call(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError(f"db:test must never call {name}")
+
+    return call
+
+
+def test_db_test_runs_the_database_then_the_integration_suite(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    log, captured = _capture_test_run(monkeypatch)
+    dbctl.cmd_test(argparse.Namespace(pytest_args=["-k", "guard"]))
+    assert log == ["secrets", "running:postgres,pgbouncer", "restart", "pytest"]
+    # Exactly one pytest run, containing each suite exactly once.
+    assert len(captured["calls"]) == 1  # type: ignore[arg-type]
+    assert captured["paths"] == ["tests/database", "tests/integration"]
+    assert captured["args"] == ["-k", "guard"]
+
+
+def test_db_test_gives_the_application_only_the_pooled_runtime_url(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _log, captured = _capture_test_run(monkeypatch)
+    dbctl.cmd_test(argparse.Namespace(pytest_args=[]))
+    assert captured["env"] == {
+        "PEBBLE_TEST_OWNER_URL": "OWNER-URL",
+        "PEBBLE_TEST_RUNTIME_URL": "RUNTIME-URL",
+        "PEBBLE_TEST_POOLER_RESTARTED_AT": "T0",
+        "PEBBLE_DATABASE_URL": "RUNTIME-URL",
+    }
+    assert "PEBBLE_MIGRATION_DATABASE_URL" not in str(captured["env"])
+
+
+def test_runtime_url_targets_the_pooler_as_pebble_backend(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(dbctl, "read_secret", lambda _path: "pw")
+    from sqlalchemy import make_url
+
+    url = make_url(dbctl.runtime_url())
+    assert (url.drivername, url.username, url.port) == (
+        "postgresql+psycopg",
+        "pebble_backend",
+        56433,
+    )
+    assert dbctl.APP_RUNTIME_URL_ENV == "PEBBLE_DATABASE_URL"
+
+
+def test_db_check_is_non_destructive_and_runs_both_suites(monkeypatch: pytest.MonkeyPatch) -> None:
+    log, captured = _capture_test_run(monkeypatch)
+    monkeypatch.setattr(dbctl, "_assert_at_head", lambda _config: log.append("at-head"))
+    monkeypatch.setattr(dbctl, "_alembic_config", lambda: None)
+    dbctl.cmd_check(argparse.Namespace(pytest_args=[]))
+    assert log.index("at-head") < log.index("pytest")
+    assert log.count("pytest") == 1
+    assert log.count("restart") == 1
+    assert len(captured["calls"]) == 1  # type: ignore[arg-type]
+    assert captured["paths"] == ["tests/database", "tests/integration"]
+    assert captured["env"] == {
+        "PEBBLE_TEST_OWNER_URL": "OWNER-URL",
+        "PEBBLE_TEST_RUNTIME_URL": "RUNTIME-URL",
+        "PEBBLE_TEST_POOLER_RESTARTED_AT": "T0",
+        "PEBBLE_DATABASE_URL": "RUNTIME-URL",
+    }
+
+
+def test_unit_suite_script_never_runs_database_or_integration_tests() -> None:
+    import json
+
+    scripts = json.loads((REPO_ROOT / "package.json").read_text(encoding="utf-8"))["scripts"]
+    assert scripts["test:unit"].endswith("pytest tests/unit")
+
+
+def test_pytest_child_never_inherits_the_migration_owner_url(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """db:check exports PEBBLE_MIGRATION_DATABASE_URL for Alembic in the runner process."""
+    monkeypatch.setenv("PEBBLE_MIGRATION_DATABASE_URL", "OWNER-MIGRATION-URL")
+    seen: dict[str, object] = {}
+
+    def fake_run(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        seen.update(args=args, **kwargs)
+        return subprocess.CompletedProcess(args, 0)
+
+    monkeypatch.setattr(dbctl.subprocess, "run", fake_run)
+    dbctl._pytest(["tests/database", "tests/integration"], {"PEBBLE_DATABASE_URL": "RT"}, ["--"])
+    env = seen["env"]
+    assert isinstance(env, dict)
+    assert "PEBBLE_MIGRATION_DATABASE_URL" not in env
+    assert env["PEBBLE_DATABASE_URL"] == "RT"
+    assert seen["args"][-2:] == ["tests/database", "tests/integration"]  # type: ignore[index]
+    assert seen["shell"] is False
+
+
+def test_other_commands_still_inherit_the_full_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("PEBBLE_MIGRATION_DATABASE_URL", "OWNER-MIGRATION-URL")
+    assert dbctl._child_env()["PEBBLE_MIGRATION_DATABASE_URL"] == "OWNER-MIGRATION-URL"

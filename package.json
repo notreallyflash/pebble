@@ -18,6 +18,8 @@
     "db:check": "uv run --locked --project backend python infra/local/dbctl.py check",
     "lint": "uv run --locked --project backend python infra/local/dbctl.py lint",
     "test:unit": "uv run --locked --directory backend python -m pytest tests/unit",
+    "openapi": "uv run --locked --directory backend python -m app.openapi_export --write",
+    "openapi:check": "uv run --locked --directory backend python -m app.openapi_export --check",
     "supabase:start": "supabase start",
     "supabase:stop": "supabase stop",
     "supabase:status": "supabase status",

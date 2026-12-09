@@ -1,6 +1,6 @@
 # Architecture transition — Neon, SQLAlchemy, Alembic and first-party authentication
 
-**Status:** Technology pivot **approved by the product owner on 2026-12-08**. **Revision 2 (2026-12-08):** corrected after an independent architecture review; records the product owner's T1 decisions (O13, O14, O18), the three-tier role model, schema separation, the RLS and function-security design, database timeouts, CI timing and Supabase retirement timing. **T1 implemented locally (2026-12-08; awaiting a green GitHub CI run and product-owner acceptance):** local PostgreSQL 17, PgBouncer and Mailpit stack; role bootstrap; Alembic baseline; pytest database suite; minimal CI workflow (its first run on GitHub found a port-check defect, since corrected; see T1 status). See [T1 status](#t1-status-2026-12-08). No Neon, Render, Vercel or email resource exists. Domain rules are unchanged.
+**Status:** Technology pivot **approved by the product owner on 2026-12-08**. **Revision 2 (2026-12-08):** corrected after an independent architecture review; records the product owner's T1 decisions (O13, O14, O18), the three-tier role model, schema separation, the RLS and function-security design, database timeouts, CI timing and Supabase retirement timing. **T1 accepted (2026-12-09):** merged into `main` through PR #9 (merge commit `95679b0`) after green GitHub CI runs 48144475803 (PR) and 48235793742 (`main`); see [T1 status](#t1-status-2026-12-08). **T2 implemented locally on `t2/backend-foundation` (2026-12-09), uncommitted and awaiting review and a GitHub CI run:** decisions O10, O11 and the O21 waiver are recorded below; see [T2 status](#t2-status-2026-12-09). No Neon, Render, Vercel or email resource exists. Domain rules are unchanged.
 
 Related documents: [system architecture](system-architecture.md), [technical decisions](technical-decisions.md) (D1–D15), [database design](database-design.md), [changelog](../planning/changelog.md#2026-12-08--architecture-pivot-approved).
 
@@ -214,7 +214,15 @@ The equivalent checks for `pebble_owner` (attributes, no memberships) run in the
 
 ### 5.4 SQLAlchemy, sessions and financial precision
 
-**[Recommendation] for T2 unless marked [Decision]:**
+**T2 decisions (approved by the product owner 2026-12-09):**
+
+- **Synchronous SQLAlchemy 2.x on psycopg 3 [Decision, O10].** No async engine, no `asyncpg`. Endpoints that use the database are plain `def` functions run in FastAPI's thread pool.
+- **Runtime pool [Decision, O11]:** `QueuePool` with a configurable size (local default 2, matching PgBouncer's two server connections), `max_overflow=0`, a 5-second checkout timeout and `pool_pre_ping=True`. Exhaustion maps to `503 database-busy`.
+- **Only the runtime URL in the application [Decision]:** the application settings accept exactly one database URL, which must authenticate as `pebble_backend` with the `postgresql+psycopg` driver and must not use the direct port. The application never holds, loads or exposes `PEBBLE_MIGRATION_DATABASE_URL`; tests prove it.
+- **Health [Decision]:** `GET /health` is liveness only and never queries PostgreSQL. There is no readiness endpoint in T2.
+- **Commit timing (verified on FastAPI 0.166):** the request session is a `scope="function"` dependency. Its exit code runs after the response is serialised and before it is sent, so a failed commit produces an error response, never a success.
+
+**Original recommendations (implemented in T2 as written, except the first bullet, which now uses `autobegin=False` plus one explicit `session.begin()`):**
 
 - One `Session` per request; the request's work runs inside one explicit transaction (`with Session(engine) as s, s.begin():`) [Verified pattern].
 - **Identity on every transaction:** set `pebble.user_id` in an `after_begin` session event from the request's verified identity, so any transaction the session starts, including an implicit autobegin, carries it.
@@ -296,7 +304,7 @@ The equivalent checks for `pebble_owner` (attributes, no memberships) run in the
 - Limits: `max_client_conn = 10000`; `default_pool_size = 0.9 × max_connections` per user and database; `query_wait_timeout = 120` s; `max_connections` depends on compute size.
 - Direct connections are documented for schema migrations, `pg_dump`/`pg_restore`, `CREATE INDEX CONCURRENTLY` and session state.
 
-**Design response [Decision]:** runtime over the pooled URL with transaction-local identity only; migrations over the direct URL; no session state on the pooled path. Runtime SQLAlchemy pool size is *open* ([O11](#10-outstanding-technical-decisions)).
+**Design response [Decision]:** runtime over the pooled URL with transaction-local identity only; migrations over the direct URL; no session state on the pooled path. Runtime SQLAlchemy pool: decided in T2 (O11, §5.4); the hosted size is re-checked against Neon limits in O21 before any hosted runtime.
 
 ### 5.10 Database testing (O13)
 
@@ -441,6 +449,10 @@ Reuse happens only by re-applying selected archive files in an approved phase, w
 
 **Decided 2026-12-08 (no longer open):** O12 (auth tables in `app_auth` without RLS, explicit restricted grants), O13 (§5.10), O14 (§5.3), O18 (§4).
 
+**Decided 2026-12-09 (T2):** O10, synchronous SQLAlchemy on psycopg 3; O11, local pool 2, `max_overflow=0`, timeout 5 s, pre-ping, size configurable per deployment and to be re-sized from Render instances and Neon limits before T6 (§5.4).
+
+**O21 waived for T2 [Decision, 2026-12-09]:** the product owner explicitly waived the Neon verification spike as a precondition of T2, because T2 uses only the local stack. It stays **mandatory before any hosted runtime and before T6**. No Neon resource was created.
+
 | # | Decision | Recommendation for review | Blocks |
 |---|---|---|---|
 | O1 | Session lifetimes (idle, absolute, per client), renewal, `last_seen` write frequency | Shorter idle timeout on Web than Android; absolute cap on both; throttle `last_seen` writes | T3 |
@@ -452,14 +464,12 @@ Reuse happens only by re-applying selected archive files in an approved phase, w
 | O7 | Rate-limit thresholds, lockout versus delay, trusted proxies | Progressive delay; decide with O9 | T3 |
 | O8 | CSRF mechanism and `SameSite` | Origin/Fetch-Metadata plus per-session header token; `SameSite=Lax` | T3 |
 | O9 | Cookie and domain topology | Custom domain (also serves App Links) | Web sign-in, T6 |
-| O10 | Sync or async SQLAlchemy (driver psycopg 3) | Decide in T2 | T2 |
-| O11 | Runtime pool size under PgBouncer | Small pool; size from Render instances and Neon limits | T2 |
 | O15 | Neon plan, region, branching for CI/previews, scale-to-zero, PITR retention | Same region as Render; verify PITR before relying on it | T6 |
 | O16 | Render tier and region | Paid instance for staging and production | T6 |
 | O17 | Logging, error reporting, authentication security-event logging | Structured logs without tokens, emails or amounts | T3 (events), T6 |
 | O19 | "Change password while signed in" in MVP scope | Include; revoke other sessions | T3 |
 | O20 | Unverified-account purge window | Short window, documented | T3 |
-| O21 | Neon verification spike before T2 (role creation by `neondb_owner`, no automatic memberships, extension creation, timeout behaviour through the pooler, PITR, and whether `pebble_backend` can be kept off the direct endpoint) | Throwaway project, no production data | T2 (pool and role design), T6 |
+| O21 | Neon verification spike (role creation by `neondb_owner`, no automatic memberships, extension creation, timeout behaviour through the pooler, PITR, and whether `pebble_backend` can be kept off the direct endpoint). **Waived for T2 on 2026-12-09; mandatory before any hosted runtime** | Throwaway project, no production data | Any hosted runtime, T6 |
 
 **Still open from earlier decisions (unchanged):** default category list; default wallet names; ownership transfer and member removal in an archived space (M8); wallet `opening_date` semantics (M5); monthly budget model (M6); goal adjustments (M6); hosted domain (linked to O9); Web family-overview entry route; legal and privacy-policy review.
 
@@ -488,8 +498,8 @@ Each phase needs explicit approval to start. The M4 identity and space foundatio
 | Phase | Work | Exit criteria |
 |---|---|---|
 | **T0 — Preserve and document** | A3 archive; transition record (revisions 1 and 2); documentation reconciliation | Archive verified; documents consistent; product-owner review |
-| **T1 — Local database, Alembic baseline and minimal CI** | See [T1 entry and exit criteria](#t1-entry-and-exit-criteria). **Implemented locally 2026-12-08; awaiting review** ([status](#t1-status-2026-12-08)) | See below |
-| **T2 — Backend skeleton on SQLAlchemy** | Re-apply reviewed A3 modules; engine with the §5.1 guard; session lifecycle (§5.4); health endpoint; money JSON test | Unit and integration tests pass in CI; startup refuses a non-compliant role; no PyJWT |
+| **T1 — Local database, Alembic baseline and minimal CI** | See [T1 entry and exit criteria](#t1-entry-and-exit-criteria). **Accepted; merged through PR #9 on 2026-12-09** ([status](#t1-status-2026-12-08)) | See below |
+| **T2 — Backend skeleton on SQLAlchemy** | Re-apply reviewed A3 modules; engine with the §5.1 guard; session lifecycle (§5.4); health endpoint; money JSON test. **Implemented locally 2026-12-09; awaiting review and GitHub CI** ([status](#t2-status-2026-12-09)) | Unit and integration tests pass in CI; startup refuses a non-compliant role; no PyJWT |
 | **T3 — First-party authentication** | Requires O1–O8, O17 (events), O19, O20. `app_auth` schema objects, registration, verification, sign-in, sign-out, reset, rate limits, outbox; Mailpit locally | Security suite passes: generic responses, timing parity, fixation, transport binding, single-use tokens, reset revokes sessions, CSRF incl. login, rate limits before hashing; no plaintext token or password in database or logs |
 | **T4 — Supabase retirement** | Separate review and approval: remove `supabase/`, the Supabase CLI dependency and `supabase:*` scripts, `package-lock.json` entries, obsolete `.gitignore` entries; stop the old containers and decide on their volumes; delete `backend/.env.local` (retired local credentials) | §13 shows no remaining active reference; CI green on the Compose stack only |
 | **T5 — CI expansion** | Add contract tests, secrets scanning, Web and Android jobs as those projects appear | Full CI green on every pull request |
@@ -516,7 +526,7 @@ Each phase needs explicit approval to start. The M4 identity and space foundatio
 
 ### T1 status (2026-12-08)
 
-Implemented on `m4/preparation` (PR #9). Awaiting a green GitHub CI run and product-owner acceptance. Every result below was checked locally on Windows 11 with Docker Desktop.
+**Accepted 2026-12-09.** Merged into `main` through PR #9 with merge commit `95679b0` after green GitHub CI runs 48144475803 (PR) and 48235793742 (`main`). The record below is kept as written during implementation.
 
 | Exit criterion | Result |
 |---|---|
@@ -545,6 +555,21 @@ Additional T1 hardening, adopted on 2026-12-08: the bootstrap revokes **all** da
 - **Verified.** The unit suite passes on Windows and Linux; on Linux it includes a real `TIME_WAIT` regression test. In the disposable Linux environment, the full CI sequence passed with the fix: bootstrap, Alembic from empty, the suite, a reset, the stepwise upgrade and the suite again. A reset with 56433 really occupied was refused and kept the volume; `db:check` then passed on the old data. `db:check` also passed on the persistent `pebble-local` stack (72 tests, no reset).
 
 T1 is complete only after review **and** a green CI run on GitHub. RLS *policy* tests start with the M4 foundation, because T1 creates no tables.
+
+### T2 status (2026-12-09)
+
+Implemented on branch `t2/backend-foundation` from `main` at `95679b0`. **Uncommitted; awaiting product-owner review, then a GitHub CI run.** T2 is not complete until that review and a green CI run. Checked locally on Windows 11 with Docker Desktop against the persistent `pebble-local` stack, using read-only and rolled-back statements only. No Alembic revision and no table was added.
+
+| Workstream | Delivered |
+|---|---|
+| B1 Configuration and database | `app/config.py` (only `PEBBLE_*` environment variables, no dotenv file, one runtime URL validated as `pebble_backend` + psycopg + pooler), `app/db/engine.py` (§5.4 pool, `prepare_threshold=None`, rollback reset, connect-time `current_user`/`session_user` check), `app/db/role_guard.py` (startup guard on the §5.1 table: attributes, memberships, ownership, database and schema privileges, role settings) and the lifespan in `app/main.py`, which disposes the engine even when the guard refuses |
+| B2 Request lifecycle | `app/db/session.py` (one session and one explicit transaction per request, commit after serialisation and before sending, rollback on any exception), `app/db/identity.py` (transaction-local `set_config(..., true)` from a `VerifiedIdentity` only; no request input; T2 has no authentication so identity is NULL), `app/errors.py` (RFC 9457 problem details; pool timeout and SQLSTATE `57014`/`55P03` map to 503; no SQL, input or stack in responses; database errors logged by class and SQLSTATE only), `app/api/health.py` (liveness only); a startup check refuses `async def` endpoints or dependencies that use the synchronous session |
+| B3 Helpers and contract | `app/idempotency.py` (canonical body + path hashing, float refusal, savepoint insert-or-replay matching only the named unique constraint; callers authorise first), `app/money.py` (A3 helper re-applied: `Decimal`, scale 4, decimal strings), `app/openapi_export.py` and the committed `backend/openapi.json` with `npm run openapi` / `openapi:check`; operations with input declare the exact 422 problem body (`ValidationProblemDetails`), tested against real responses |
+| B4 Security and CI | Unit security regressions (dependency set, no session-level SQL, no owner URL or dotenv in the app), integration tests through PgBouncer (startup guard, identity isolation, commit and rollback observed with `LISTEN`/`NOTIFY`, timeouts, pool exhaustion, refused privileged statements), and CI gates for lock consistency and OpenAPI drift |
+
+**Boundaries.** RLS isolation of application data is **not** tested in T2, because there are no application tables; it starts with the M4 foundation. `get_verified_identity` returns `None` until T3. The idempotency helper has no caller yet. Behaviour when a replay target is not visible to the caller (for example after membership loss) raises `ReplayTargetUnavailable` and is an **open product decision** for M4/M5. Production log handling and traceback redaction remain O17. Database errors are already kept out of Pebble's logs, uvicorn's error log and SQLAlchemy's pool log, with no SQL, parameters or server text (see `backend/README.md`, server and pool log boundary).
+
+**Dependencies.** Runtime adds FastAPI 0.166.0, pydantic-settings 2.16.4 and uvicorn 0.56.0; development adds httpx 0.28.1. `opentelemetry-api` 1.46.1 is a mandatory transitive dependency of FastAPI 0.166; Pebble neither imports nor configures it (test-enforced). Starlette 1.10's test client prefers `httpx2` and emits a deprecation warning when it falls back to `httpx`; that one warning is filtered in pytest and `httpx2` was **not** added (a product-owner decision if wanted). No PyJWT, `psycopg_pool`, Redis or `asyncpg`.
 
 ## 13. Remaining Supabase references
 

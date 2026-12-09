@@ -127,7 +127,8 @@ Both stacks can run at the same time: the Supabase stack uses ports 56420–5642
 - Real environment files (`.env`, `.env.*`, `*.env`) are ignored by Git. Commit only templates named `.env.example` (or `*.env.example`), containing placeholders, never real values.
 - Local database credentials live only in the Git-ignored `infra/local/.secrets/` (see [Local credentials](#local-credentials)). CI generates throwaway credentials per run; it has no repository secrets.
 - Development and production configuration are kept separate.
-- Privileged database credentials (the owner/migration role; previously the Supabase service-role key) are never used on the application's request path and never reach a client bundle.
+- Privileged database credentials (the owner/migration role; previously the Supabase service-role key) are never used on the application's request path and never reach a client bundle. The backend's settings have no field for the owner URL, and the local runner removes `PEBBLE_MIGRATION_DATABASE_URL` from every pytest process (test fixtures get the owner URL only as `PEBBLE_TEST_OWNER_URL`).
+- The backend reads configuration only from `PEBBLE_*` environment variables, never from a dotenv file.
 - Android signing keys (`*.jks`, `*.keystore`, `keystore.properties`), `local.properties` and `google-services.json` are ignored and must never be committed.
 - The repository is public: anything committed, even briefly, should be treated as published. If a secret is committed, rotate it; removing it from Git is not enough.
 
@@ -154,6 +155,13 @@ Any change to balances, transfers, budgets, or savings calculations should inclu
 
 Monetary values use PostgreSQL `NUMERIC(19,4)`, Python `Decimal`, decimal strings in the API and `BigDecimal` in Kotlin; never floating point ([financial consistency](architecture/system-architecture.md#financial-consistency)).
 
+## Backend endpoints
+
+- Endpoints and dependencies that use the database (`session: DbSession`) are plain `def`, never `async def`: SQLAlchemy is synchronous, and FastAPI runs `def` endpoints in a thread pool. The application refuses to start otherwise.
+- Raise errors (`Problem`, `HTTPException`); never return error bodies. Every error is `application/problem+json`.
+- Never take a user ID from headers, cookies, query parameters or bodies: identity comes only from the authentication layer (T3).
+- If an endpoint changes the API, run `npm run openapi` and commit `backend/openapi.json`.
+
 ## Branches
 
 - `main` holds reviewed work. Do not commit to it directly.
@@ -175,7 +183,7 @@ Before committing, run `git diff --check` (no whitespace errors) and keep relati
 
 Test organisation and planned suites are described in [tests/README.md](../tests/README.md). Cross-component tests live in `tests/`; unit tests live inside each component.
 
-Before opening a pull request, run `npm run lint`, `npm run test:unit` and, with the stack up, `npm run db:check`. CI ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)) runs the same checks on every pull request and on pushes to `main`. It also runs an upgrade from an empty database and a stepwise upgrade on a disposable copy of the stack. Its first run on GitHub (PR #9, 2026-12-08) failed at the reset step because of a port-check defect, since corrected.
+Before opening a pull request, run `npm run lint`, `npm run test:unit`, `npm run openapi:check` and, with the stack up, `npm run db:check` (database and integration suites). If you changed the API, run `npm run openapi` and commit the regenerated `backend/openapi.json`. CI ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)) runs the same checks on every pull request and on pushes to `main`, plus `uv lock --check`. It also runs an upgrade from an empty database and a stepwise upgrade on a disposable copy of the stack. Its first run on GitHub (PR #9, 2026-12-08) failed at the reset step because of a port-check defect, since corrected.
 
 ## Suggested issue areas
 

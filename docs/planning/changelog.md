@@ -245,9 +245,32 @@ Transition phase T1 was implemented on `m4/preparation`. Awaiting a green GitHub
 - **Reset order.** `db:reset` now checks ports after stopping the stack and before removing the data volume. In the T1 order the volume was removed first, so a refusal came after the data was already gone.
 - **Verified.** The full CI sequence passed with the fix in the disposable Linux environment.
 
-**Outstanding:**
+**Outstanding at the time** (all resolved on 2026-12-09, see below):
 - A green GitHub CI run on PR #9 with the follow-up fix.
 - Product-owner acceptance and the T1 commit.
 - No Neon, Render, Vercel or email resource exists.
 
 **Not changed:** the `supabase/` folder, the Supabase CLI dependency and `package-lock.json`, the Supabase containers and volume, and `backend/.env.local`.
+
+## 2026-12-09 — T1 accepted; T2 backend foundation implemented locally
+
+**T1 accepted.** PR #9 was merged into `main` with merge commit `95679b0` after green GitHub CI runs 48144475803 (PR) and 48235793742 (`main`).
+
+**T2 decisions (product owner, 2026-12-09):** synchronous SQLAlchemy 2.x on psycopg 3 (O10); a runtime pool configurable per deployment, local default 2, `max_overflow=0`, 5-second checkout timeout, pre-ping (O11); O21 (Neon verification) waived for T2 and mandatory before any hosted runtime or T6; dependencies limited to FastAPI, pydantic-settings and uvicorn, plus httpx for tests; the application never holds the migration owner's URL; the A3 money helper re-applied; `GET /health` is liveness only; a deterministic, committed `backend/openapi.json` with a CI drift check.
+
+**Implemented on `t2/backend-foundation` (uncommitted, awaiting review and a GitHub CI run):** see [T2 status](../architecture/architecture-transition-2026-12-08.md#t2-status-2026-12-09) and [`backend/README.md`](../../backend/README.md#application-foundation-t2).
+- Settings, runtime engine, connect-time login check and startup role guard; per-request session and transaction with commit after serialisation and before sending; transaction-local identity; RFC 9457 problem details; liveness health; idempotency and money helpers; OpenAPI export.
+- The local runner now runs the database and integration suites in one pytest invocation and removes `PEBBLE_MIGRATION_DATABASE_URL` from the pytest environment (`db:check` previously passed it through). New scripts: `npm run openapi`, `npm run openapi:check`.
+- CI: the quality job adds `uv lock --check` and the OpenAPI drift check; the database job's two test runs now include the integration suite. Actions stay pinned to commit SHAs with `contents: read`.
+
+**Notes:** `opentelemetry-api` is a required transitive dependency of FastAPI 0.166 and is not used. Starlette 1.10's test client warns when it falls back from `httpx2` to `httpx`; that warning is filtered in pytest and `httpx2` was not added. The response to a replay whose record the caller can no longer see (membership loss) is an open decision. RLS isolation of application data is not tested yet (no tables until M4).
+
+**Acceptance refinements (same day, after an independent review and the acceptance audit):**
+- Settings refuse URL query parameters other than TLS options, so `port`, `host` or `options` cannot bypass the pooler or override timeouts. The role guard also checks the timeouts in force on its own session.
+- Operations that accept input declare the exact 422 problem body (`ValidationProblemDetails`); the runtime body is built from the same model and tested against the generated contract.
+- Startup refuses `async def` endpoints or dependencies that use the synchronous `DbSession`.
+- Database errors (including other SQLAlchemy errors, raw psycopg errors, chained errors and failed rollbacks) are logged by class and SQLSTATE only, with no traceback; other errors keep their traceback (O17 for production handling).
+- Server and pool log boundary: `DatabaseErrorRedactionMiddleware` replaces any escaping exception whose chain contains a database error before Starlette re-raises it to uvicorn, and the pool's rollback on return uses a redacting custom `reset` handler with the built-in rules, so neither uvicorn's error log nor SQLAlchemy's pool log can print SQL, parameters or DETAIL text. Verified with a real uvicorn server, a real `QueuePool` and negative controls. The redacted errors are raised with `raise_unchained`, which removes the original exception reference, not only its rendering; the reset handler's rules are checked for parity with SQLAlchemy's built-in reset through public API.
+- The identity-isolation integration test is deterministic: it pins one of PgBouncer's two server connections, proves reuse of the other, then checks isolation.
+
+**Not changed:** no Alembic revision, table or migration; the persistent `pebble-local` volume (no reset, migrate, down or up); `supabase/`, `backend/.env.local`, the A3 archive, `m4/preparation` and the T1 backup ref; no hosted resources.
