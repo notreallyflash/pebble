@@ -1,0 +1,217 @@
+"""Committed OpenAPI document: generated without secrets or a database, deterministic, current."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from pydantic import BaseModel
+
+from app import openapi_export
+from app.main import create_app
+
+BACKEND = Path(__file__).resolve().parents[2]
+COMMITTED = BACKEND / "openapi.json"
+
+
+def test_committed_document_matches_the_generated_bytes() -> None:
+    assert COMMITTED.read_bytes() == openapi_export.render_openapi()
+    assert openapi_export.check() is True
+
+
+def test_document_format_is_sorted_lf_and_newline_terminated() -> None:
+    data = COMMITTED.read_bytes()
+    assert b"\r" not in data
+    assert data.endswith(b"}\n") and not data.endswith(b"\n\n")
+    assert data == (json.dumps(json.loads(data), indent=2, sort_keys=True) + "\n").encode()
+
+
+def test_generation_is_identical_across_processes_and_hash_seeds() -> None:
+    outputs = set()
+    for seed in ("0", "1", "4242"):
+        env = {k: v for k, v in os.environ.items() if not k.upper().startswith("PEBBLE_")}
+        env["PYTHONHASHSEED"] = seed
+        result = subprocess.run(  # fixed argument list, no shell
+            [
+                sys.executable,
+                "-c",
+                "import sys, app.openapi_export as o; sys.stdout.buffer.write(o.render_openapi())",
+            ],
+            cwd=BACKEND,
+            env=env,
+            capture_output=True,
+            check=True,
+        )
+        outputs.add(result.stdout)
+    assert outputs == {COMMITTED.read_bytes()}
+
+
+def test_generation_needs_no_settings_or_database() -> None:
+    assert not any(name.upper().startswith("PEBBLE_") for name in os.environ)
+    assert json.loads(openapi_export.render_openapi())["info"] == {
+        "title": "Pebble API",
+        "version": "0.1.0",
+    }
+
+
+def test_drift_is_detected_byte_for_byte(tmp_path: Path) -> None:
+    target = tmp_path / "openapi.json"
+    openapi_export.write(target)
+    assert openapi_export.check(target) is True
+    target.write_bytes(target.read_bytes().replace(b"\n", b"\r\n"))  # same JSON, other bytes
+    assert openapi_export.check(target) is False
+    assert openapi_export.check(tmp_path / "missing.json") is False
+
+
+def test_cli_check_and_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    target = tmp_path / "openapi.json"
+    monkeypatch.setattr(openapi_export, "OPENAPI_PATH", target)
+    assert openapi_export.main(["--check"]) == 1  # missing
+    target.write_bytes(b"{}\n")
+    assert openapi_export.main(["--check"]) == 1  # stale
+    assert "npm run openapi" in capsys.readouterr().err
+    assert openapi_export.main(["--write"]) == 0
+    assert openapi_export.main(["--check"]) == 0
+    assert target.read_bytes() == COMMITTED.read_bytes()
+
+
+class Widget(BaseModel):
+    name: str
+    count: int
+
+
+def _input_app() -> FastAPI:
+    app = create_app()
+
+    @app.get("/things/{thing_id}")
+    def thing(thing_id: int, limit: int = 10) -> dict[str, int]:
+        return {"id": thing_id, "limit": limit}
+
+    @app.post("/widgets", status_code=201)
+    def widget(body: Widget) -> Widget:
+        return body
+
+    @app.get("/plain")
+    def plain() -> dict[str, str]:
+        return {"ok": "yes"}
+
+    return app
+
+
+def _conforms(value: Any, schema: dict[str, Any], components: dict[str, Any]) -> list[str]:
+    """Check ``value`` against the subset of JSON Schema that Pebble's problem schemas use.
+
+    Unknown keywords fail the check, so a schema change cannot silently weaken this test.
+    """
+    if "$ref" in schema:
+        return _conforms(value, components[schema["$ref"].rsplit("/", 1)[1]], components)
+    known = {"type", "const", "properties", "required", "additionalProperties", "items"}
+    known |= {"title", "description"}
+    unknown = set(schema) - known
+    if unknown:
+        return [f"unsupported schema keywords {sorted(unknown)}"]
+    problems: list[str] = []
+    expected_type = {"object": dict, "array": list, "string": str, "integer": int}
+    if "type" in schema and not isinstance(value, expected_type[schema["type"]]):
+        return [f"{value!r} is not {schema['type']}"]
+    if "const" in schema and value != schema["const"]:
+        problems.append(f"{value!r} != const {schema['const']!r}")
+    if isinstance(value, dict):
+        properties = schema.get("properties", {})
+        missing = set(schema.get("required", ())) - set(value)
+        if missing:
+            problems.append(f"missing {sorted(missing)}")
+        if schema.get("additionalProperties") is False and set(value) - set(properties):
+            problems.append(f"undeclared {sorted(set(value) - set(properties))}")
+        for key, item in value.items():
+            if key in properties:
+                problems += _conforms(item, properties[key], components)
+    if isinstance(value, list) and "items" in schema:
+        for item in value:
+            problems += _conforms(item, schema["items"], components)
+    return problems
+
+
+def test_operations_with_input_declare_the_exact_422_problem() -> None:
+    schema = _input_app().openapi()
+    for path, method in (("/things/{thing_id}", "get"), ("/widgets", "post")):
+        responses = schema["paths"][path][method]["responses"]
+        assert set(responses["422"]["content"]) == {"application/problem+json"}
+        assert responses["422"]["content"]["application/problem+json"]["schema"] == {
+            "$ref": "#/components/schemas/ValidationProblemDetails"
+        }
+        assert set(responses["default"]["content"]) == {"application/problem+json"}
+    assert "422" not in schema["paths"]["/plain"]["get"]["responses"]
+    validation = schema["components"]["schemas"]["ValidationProblemDetails"]
+    assert set(validation["required"]) == {"type", "title", "status", "detail", "errors"}
+    assert validation["additionalProperties"] is False
+    assert "HTTPValidationError" not in json.dumps(schema)
+    assert "ValidationError" not in json.dumps(schema).replace("ValidationProblemDetails", "")
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "payload"),
+    [
+        ("get", "/things/abc", None),
+        ("get", "/things/1?limit=many", None),
+        ("post", "/widgets", {"name": "w"}),
+        ("post", "/widgets", {"name": 5, "count": "x", "secret": "hunter2"}),
+        ("post", "/widgets", None),
+    ],
+    ids=["path", "query", "missing-field", "wrong-types", "no-body"],
+)
+def test_real_422_responses_conform_to_the_generated_contract(
+    method: str, path: str, payload: dict[str, Any] | None
+) -> None:
+    app = _input_app()
+    schema = app.openapi()
+    route = path.split("?")[0]
+    operation_path = "/things/{thing_id}" if route.startswith("/things") else route
+    declared = schema["paths"][operation_path][method]["responses"]["422"]
+    response = TestClient(app).request(method.upper(), path, json=payload)
+    assert response.status_code == 422
+    media_type = response.headers["content-type"]
+    assert media_type in declared["content"]
+    body = response.json()
+    assert (
+        _conforms(body, declared["content"][media_type]["schema"], schema["components"]["schemas"])
+        == []
+    )
+    assert body["errors"]
+    assert "hunter2" not in response.text
+
+
+def test_the_conformance_check_can_fail() -> None:
+    schema = _input_app().openapi()
+    components = schema["components"]["schemas"]
+    ref = {"$ref": "#/components/schemas/ValidationProblemDetails"}
+    good = {
+        "type": "urn:pebble:problem:validation-error",
+        "title": "Validation failed",
+        "status": 422,
+        "detail": "The request is not valid.",
+        "errors": [{"location": ["body"], "message": "m"}],
+    }
+    assert _conforms(good, ref, components) == []
+    assert _conforms({**good, "input": "x"}, ref, components)
+    assert _conforms({k: v for k, v in good.items() if k != "errors"}, ref, components)
+    assert _conforms({**good, "status": 400}, ref, components)
+    assert _conforms({**good, "errors": [{"location": "body", "message": "m"}]}, ref, components)
+    assert _conforms(
+        {**good, "errors": [{"location": ["b"], "message": "m", "input": 1}]}, ref, components
+    )
+
+
+def test_health_is_the_only_public_operation_in_t2() -> None:
+    schema = json.loads(COMMITTED.read_text(encoding="utf-8"))
+    assert set(schema["paths"]) == {"/health"}
+    assert set(schema["paths"]["/health"]) == {"get"}
