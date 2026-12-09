@@ -26,7 +26,6 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from psycopg import sql
-from pydantic import SecretStr
 from sqlalchemy import URL, Engine, make_url, text
 
 from app.config import Settings
@@ -34,6 +33,7 @@ from app.db.identity import VerifiedIdentity, get_verified_identity
 from app.db.session import DbSession
 from app.errors import PROBLEM_MEDIA_TYPE, Problem
 from app.main import create_app
+from tests.settings_support import make_settings
 
 USER = UUID("0b7c5a3e-2d41-4f7e-8f2a-6c9d1e3b5a77")
 
@@ -183,7 +183,7 @@ def test_identity_is_transaction_local_on_a_proven_reused_server_session(
         pinned_pid = pinned.execute("SELECT pg_catalog.pg_backend_pid()").fetchone()
         assert pinned_pid is not None  # the transaction stays open: this server is taken
 
-        settings = Settings(database_url=SecretStr(app_database_url), db_pool_size=1)
+        settings = make_settings(app_database_url, db_pool_size=1)
         app = probe_app(settings)
         sequence = [USER, None, None, OTHER_USER, None, USER, None]
         seen: list[dict[str, Any]] = []
@@ -248,9 +248,7 @@ def test_lock_timeout_is_a_safe_503_problem(client: TestClient, owner_engine: En
 
 
 def test_pool_checkout_timeout_is_a_safe_503_problem(app_database_url: str) -> None:
-    settings = Settings(
-        database_url=SecretStr(app_database_url), db_pool_size=1, db_pool_timeout_seconds=0.5
-    )
+    settings = make_settings(app_database_url, db_pool_size=1, db_pool_timeout_seconds=0.5)
     app = probe_app(settings)
     with TestClient(app, raise_server_exceptions=False) as client:
         engine: Engine = app.state.engine

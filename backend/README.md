@@ -2,19 +2,19 @@
 
 Python service: business rules, authorisation, validation, financial calculations, transaction-safe operations, and the OpenAPI contract for both clients ([system architecture](../docs/architecture/system-architecture.md#backend)). It uses FastAPI, SQLAlchemy 2.x and Alembic on PostgreSQL (Neon when hosted), with first-party, backend-managed authentication ([architecture transition record](../docs/architecture/architecture-transition-2026-12-08.md)).
 
-**Status (2026-12-09):** T1 was accepted and merged through PR #9 (`95679b0`). **T2, the application foundation, is implemented locally on `t2/backend-foundation` and awaiting review and a GitHub CI run.** There is no authentication, no application table and no business endpoint yet.
+**Status (2026-12-09):** T1 was accepted and merged through PR #9 (`95679b0`); T2, the application foundation, through PR #10 (`f90c1d6`). **T3, first-party authentication, is in progress on `t3/auth-foundation`:** batch B1 (the `app_auth` schema, primitives and configuration) is implemented locally. There is no authentication endpoint, no application table in `app` and no business endpoint yet.
 
 | Phase | Scope | State |
 |---|---|---|
 | T1 | Python 3.13 project with SQLAlchemy 2.0, Alembic and psycopg 3; the forward-only Alembic baseline; unit and database test suites; the local PostgreSQL 17, PgBouncer and Mailpit stack (root `compose.yaml`, `infra/`) | Accepted (PR #9) |
-| T2 | FastAPI application foundation (`app/`): settings, runtime engine and startup role guard, request transaction lifecycle, problem details, liveness health, idempotency and money helpers, committed OpenAPI document | Implemented locally; awaiting review and CI |
-| T3 | First-party authentication with server-side sessions | Planned |
+| T2 | FastAPI application foundation (`app/`): settings, runtime engine and startup role guard, request transaction lifecycle, problem details, liveness health, idempotency and money helpers, committed OpenAPI document | Accepted (PR #10) |
+| T3 | First-party authentication with server-side sessions | In progress: B1 (schema, primitives, configuration) implemented locally |
 
 ## Contents
 
 | Path | Purpose | Since |
 |---|---|---|
-| `pyproject.toml`, `uv.lock` | Python 3.13 project (`requires-python >=3.13,<3.14`); runtime dependencies SQLAlchemy 2.0, Alembic, psycopg 3 (T1), FastAPI, pydantic-settings and uvicorn (T2); development tools pytest, ruff, mypy (strict) and httpx (T2, test client). Everything is locked. `opentelemetry-api` arrives only as a required dependency of FastAPI 0.166 and is not used | T1, T2 |
+| `pyproject.toml`, `uv.lock` | Python 3.13 project (`requires-python >=3.13,<3.14`); runtime dependencies SQLAlchemy 2.0, Alembic, psycopg 3 (T1), FastAPI, pydantic-settings and uvicorn (T2); argon2-cffi, email-validator and httpx (T3; httpx moved from the development group, where it served the test client, for the breached-password check); development tools pytest, ruff and mypy (strict). Everything is locked. `opentelemetry-api` arrives only as a required dependency of FastAPI 0.166 and is not used | T1, T2 |
 | `.python-version` | `3.13`, so uv selects Python 3.13 even if another version is the system default | T1 |
 | `alembic.ini` | Alembic configuration. It contains **no database URL** | T1 |
 | `migrations/env.py` | Reads `PEBBLE_MIGRATION_DATABASE_URL`, refuses any login other than a non-superuser `pebble_owner` and any pooled URL (PgBouncer port 56433, Neon `-pooler` hosts), and runs online only | T1 |
@@ -26,6 +26,8 @@ Python service: business rules, authorisation, validation, financial calculation
 | `app/errors.py`, `app/api/health.py`, `app/main.py` | Problem details, liveness endpoint, app factory and lifespan | T2 |
 | `app/idempotency.py`, `app/money.py` | Idempotency and money helpers (no callers yet) | T2 |
 | `app/openapi_export.py`, `openapi.json` | Deterministic OpenAPI export and the committed document | T2 |
+| `app/auth/` | Authentication primitives: tokens and keyed derivations, email normalisation, password policy and Argon2id, breached-password check, database rate limits (B1; no endpoint yet) | T3 |
+| `migrations/versions/20261209_9dc99c11277d_auth_schema.py` | The six `app_auth` tables and their exact runtime grants | T3 |
 | `tests/unit/` | Migration policy, local-runner safety, application units, security regressions, OpenAPI and CI workflow checks (no database needed) | T1, T2 |
 | `tests/database/` | Roles, privileges, default privileges, `app.current_user_id()`, PgBouncer authentication, pooling isolation and runtime timeouts, as the real logins | T1 |
 | `tests/integration/` | The application against the local stack: startup guard, transaction lifecycle and identity isolation through PgBouncer, timeouts, pool exhaustion, privilege boundaries | T2 |
@@ -87,6 +89,20 @@ New revision: `uv run --locked --directory backend alembic revision -m "short de
 **Money** (`app/money.py`). `Amount` is a `Decimal` with at most 4 decimal places and 15 integer digits (`NUMERIC(19,4)`), accepted and emitted only as a JSON decimal string; floats, exponents and non-finite values are refused. No financial model or table exists yet (M5).
 
 **OpenAPI.** `npm run openapi` writes `backend/openapi.json` (sorted keys, two-space indent, LF, UTF-8, trailing newline); `npm run openapi:check` and CI fail on any byte difference. Generation needs no settings or database.
+
+## Authentication foundation (T3, in progress)
+
+B1 adds the `app_auth` schema (revision `9dc99c11277d`) and the building blocks the authentication endpoints will use in B2 and B3. Decisions: [transition record §10](../docs/architecture/architecture-transition-2026-12-08.md#10-outstanding-technical-decisions).
+
+**Keys.** The application needs three independent secrets, each the URL-safe base64 of at least 32 random bytes (`python -c "import secrets; print(secrets.token_urlsafe(32))"`): `PEBBLE_RATE_LIMIT_HMAC_KEY`, `PEBBLE_EMAIL_TOKEN_KEY` and `PEBBLE_CSRF_KEY`. Startup fails if one is missing, short, malformed or equal to another. Locally, `npm run db:up`, `db:migrate` and `db:test` create them in `infra/local/.secrets/` when missing (never replacing existing ones) and pass them only to the test process. Rotating a key invalidates what it protects: outstanding email links (email-token key), CSRF tokens and therefore Web requests until the page reloads (CSRF key), and current rate-limit windows (rate-limit key). There is no rotation mechanism in the MVP.
+
+**Email addresses.** The submitted address is normalised to NFC and otherwise stored exactly as submitted (no trimming, lower-casing, IDNA encoding or rewriting of dots, plus-tags or aliases); leading or trailing whitespace and control or format characters are refused, not repaired; `email-validator` validates without DNS checks; uniqueness is case-insensitive through `citext`, and lookups compare with `CAST(:email AS public.citext)`.
+
+**Passwords.** NFC is the only transformation, applied identically when a password is set and verified; length is 15 to 128 code points after NFC; nothing is trimmed; any Unicode is allowed; a password equal to the email is refused. Hashes are Argon2id (19 MiB, t = 2, p = 1), at most two at a time per process; an unknown account still costs one verification against a dummy hash. The breached-password check sends five SHA-1 characters to the Pwned Passwords range API (`PEBBLE_HIBP_ENABLED`, `PEBBLE_HIBP_BASE_URL`), stops waiting after two seconds and accepts the password if the service is unavailable.
+
+**Tokens.** Session tokens are 256 random bits; only their SHA-256 is stored. Email tokens are never stored: the row holds a random seed and the token's SHA-256, and the token is re-derived from the seed with the email-token key when the email is sent. The CSRF token is an HMAC of the session token's digest.
+
+**Rate limits.** Fixed windows in `app_auth.rate_limits`, aligned to database time, keyed by HMACs of the email, email and IP, IP or account; one atomic upsert per limit. Callers commit the attempt in its own transaction before verifying a password.
 
 **Not in T2:** authentication and sessions (T3), application tables, RLS policies and RLS isolation tests (M4), financial models and endpoints (M5), a readiness endpoint, hosted deployment (T6, after O21).
 

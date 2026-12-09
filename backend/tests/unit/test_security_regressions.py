@@ -22,11 +22,31 @@ BACKEND = Path(__file__).resolve().parents[2]
 APP = BACKEND / "app"
 APP_FILES = sorted(APP.rglob("*.py"))
 
-APPROVED_RUNTIME = {"sqlalchemy", "alembic", "psycopg", "fastapi", "pydantic-settings", "uvicorn"}
-APPROVED_DEV = {"pytest", "ruff", "mypy", "httpx"}
+APPROVED_RUNTIME = {
+    "sqlalchemy",
+    "alembic",
+    "psycopg",
+    "fastapi",
+    "pydantic-settings",
+    "uvicorn",
+    # T3 (N4, approved 2026-12-09): Argon2id, the HIBP range check, email normalisation.
+    "argon2-cffi",
+    "httpx",
+    "email-validator",
+}
+APPROVED_DEV = {"pytest", "ruff", "mypy"}
 FORBIDDEN_PACKAGES = {
+    # No JWT, Redis, asyncpg, message broker or extra infrastructure (T3 N4).
     "pyjwt",
     "python-jose",
+    "joserfc",
+    "itsdangerous",
+    "celery",
+    "kombu",
+    "pika",
+    "aiosmtplib",
+    "passlib",
+    "bcrypt",
     "authlib",
     "psycopg-pool",
     "asyncpg",

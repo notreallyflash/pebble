@@ -274,3 +274,16 @@ Transition phase T1 was implemented on `m4/preparation`. Awaiting a green GitHub
 - The identity-isolation integration test is deterministic: it pins one of PgBouncer's two server connections, proves reuse of the other, then checks isolation.
 
 **Not changed:** no Alembic revision, table or migration; the persistent `pebble-local` volume (no reset, migrate, down or up); `supabase/`, `backend/.env.local`, the A3 archive, `m4/preparation` and the T1 backup ref; no hosted resources.
+
+## 2026-12-09 — T2 accepted; T3 authentication approved; B1 implemented locally
+
+**T2 accepted.** PR #10 was merged into `main` with merge commit `f90c1d6` after green GitHub CI runs 48261441703 (PR) and 48262952369 (`main`).
+
+**T3 decisions (product owner, 2026-12-09):** O1–O9, O17 (events), O19, O20, the architecture decisions N1–N7 and security corrections A–E, recorded in the [transition record, §10](../architecture/architecture-transition-2026-12-08.md#10-outstanding-technical-decisions). A branch ruleset for `main` requiring both CI jobs was accepted as a recommendation and will be applied only after separate approval.
+
+**B1 implemented on `t3/auth-foundation` (uncommitted, awaiting review):** see [T3 status](../architecture/architecture-transition-2026-12-08.md#t3-status-2026-12-09).
+- Alembic revision `9dc99c11277d`: six `app_auth` tables with exact runtime grants, applied to the local database with the authorised `npm run db:migrate` (forward only; the volume was kept).
+- Authentication primitives in `backend/app/auth/` and three required authentication keys; the local runner generates and passes them.
+- Dependencies: `argon2-cffi`, `email-validator` and `httpx` (now runtime).
+- Documentation: the T2 status was corrected everywhere it still said "awaiting review".
+- B1 review correction: email addresses are no longer trimmed; surrounding whitespace and control or format characters are refused, NFC is the only transformation, and case, dots and plus-tags are kept as submitted.
