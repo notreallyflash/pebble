@@ -21,6 +21,12 @@ All three are required: startup fails when one is missing, malformed, shorter th
 bytes, or equal to another. They are never logged or echoed. Rotating a key invalidates
 what it protects (outstanding email tokens, CSRF tokens, current rate-limit windows); there
 is no rotation mechanism in the MVP.
+
+Browser origins (O8, O9): ``PEBBLE_WEB_ORIGINS`` is a comma-separated list of exact origins
+(``scheme://host[:port]``, no path, no wildcard) allowed to call the API with the session
+cookie: CORS with credentials, Web sign-in and every unsafe cookie request require one of
+them exactly. It is empty by default, so no browser origin is trusted until one is
+configured. ``https`` is required except for loopback development hosts.
 """
 
 from __future__ import annotations
@@ -28,11 +34,11 @@ from __future__ import annotations
 import base64
 import binascii
 import re
-from typing import Self
+from typing import Annotated, Self
 from urllib.parse import urlsplit
 
 from pydantic import Field, SecretStr, field_validator, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 from sqlalchemy import make_url
 from sqlalchemy.exc import ArgumentError
 
@@ -89,6 +95,27 @@ class Settings(BaseSettings):
     # O3: breached-password range check. Enabled by default; tests use a stub.
     hibp_enabled: bool = True
     hibp_base_url: str = DEFAULT_HIBP_BASE_URL
+
+    # O8/O9: exact browser origins (comma-separated in the environment); none by default.
+    web_origins: Annotated[tuple[str, ...], NoDecode] = ()
+
+    @field_validator("web_origins", mode="before")
+    @classmethod
+    def _split_origins(cls, value: object) -> object:
+        if isinstance(value, str):
+            return tuple(part.strip() for part in value.split(",") if part.strip())
+        return value
+
+    @field_validator("web_origins")
+    @classmethod
+    def _exact_origins(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        for origin in value:
+            if exact_origin(origin) is None:
+                raise ValueError(
+                    "web_origins must be exact origins such as https://app.example.com "
+                    "(no path, query, credentials or wildcard; https except loopback)"
+                )
+        return tuple(dict.fromkeys(value))
 
     @field_validator(*KEY_FIELDS)
     @classmethod
@@ -149,6 +176,30 @@ class Settings(BaseSettings):
                 f"{LOCAL_DIRECT_PORT}"
             )
         return value
+
+
+LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "[::1]"})
+
+
+def exact_origin(value: str) -> str | None:
+    """``value`` if it is already a serialised origin (lower-case ``scheme://host[:port]``,
+    exactly as a browser sends it in ``Origin``), otherwise None."""
+    try:
+        parts = urlsplit(value)
+        port = parts.port
+    except ValueError:
+        return None
+    if parts.scheme not in ("https", "http") or not parts.hostname or "*" in value:
+        return None
+    if parts.username or parts.password or parts.path or parts.query or parts.fragment:
+        return None
+    host = parts.netloc.rsplit(":", 1)[0] if port is not None else parts.netloc
+    if parts.scheme == "http" and host not in LOOPBACK_HOSTS:
+        return None
+    default_port = 443 if parts.scheme == "https" else 80
+    netloc = host if port in (None, default_port) else f"{host}:{port}"
+    serialised = f"{parts.scheme}://{netloc}"
+    return value if serialised == value and value == value.lower() else None
 
 
 def _https_url_or_none(value: str) -> str | None:

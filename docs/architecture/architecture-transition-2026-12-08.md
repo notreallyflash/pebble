@@ -595,7 +595,7 @@ Implemented on branch `t2/backend-foundation` from `main` at `95679b0`. **Uncomm
 
 **Approved 2026-12-09; in progress on `t3/auth-foundation` from `main` at `f90c1d6`.** Decisions are in [§10](#10-outstanding-technical-decisions). T3 is delivered in four reviewed batches: **B1** schema, primitives and configuration; **B2** sessions, identity and transport; **B3** registration, verification, reset and outbox; **B4** security acceptance and closure.
 
-**B1 (implemented locally, awaiting review; uncommitted):**
+**B1 (accepted 2026-12-09; commit `6091fe8`, draft PR #11, CI run 48280171689 green):**
 
 | Area | Delivered |
 |---|---|
@@ -607,7 +607,31 @@ Implemented on branch `t2/backend-foundation` from `main` at `95679b0`. **Uncomm
 
 **Carried into B2 and B3 (from the B1 review):** email lookups must compare `email = CAST(:email AS public.citext)`, because `citext` compared with a `text` or `varchar` parameter is case-sensitive (verified), with a mixed-case lookup test; the sliding idle refresh must set `idle_expires_at = LEAST(now() + idle, absolute_expires_at)` (a `CHECK` enforces it); token issuance should take the account row lock first, so that concurrent issuance is serialised rather than surfacing the `account_tokens_live_key` violation; the outbox must pair `verify_email` with `email_verification` tokens and `reset_password` with `password_reset` tokens (asserted in code and tests); sign-in must bound the submitted password length before verification.
 
-**Not yet implemented (B2–B4):** no endpoint, session lookup, cookie, CSRF check, CORS, outbox dispatcher, email, maintenance pass or security event exists yet; `get_verified_identity` still returns `None`. Account deletion is not a T3 target: when M4 adds it, deleting the `app_auth.accounts` row cascades only to `app_auth` rows (nothing outside `app_auth` references it, test-enforced), and the profile tombstone and audit history in `app` are kept as approved.
+**B2 (reviewed 2026-12-09; committed on `t3/auth-foundation`, draft PR #11):**
+
+| Area | Delivered |
+|---|---|
+| Routes | `POST /v1/auth/web/sign-in` (exact allowed `Origin`, no `Authorization`; `__Host-pebble_session` cookie only, CSRF token in the body), `POST /v1/auth/android/sign-in` (refused with `Origin`, `Sec-Fetch-*`, a session cookie or `Authorization`; bearer token once in the body), `GET /v1/auth/session`, `DELETE /v1/auth/session` (sign-out, idempotent), `POST /v1/auth/sessions/revoke-others` (the paths of the approved preflight contract; a B2 draft briefly used `POST /v1/auth/sign-out` and `POST /v1/auth/sign-out-other-sessions`, corrected in the B2 review without aliases); all `Cache-Control: no-store` |
+| Transport (O8, O9, correction A) | `app/auth/transport.py`: header-only checks before any database use. Web sessions only from the cookie, Android sessions only from `Authorization: Bearer` (the session's `client_type` must match the transport); cookie plus `Authorization` refused (`400`); bearer with browser markers refused (`400`); every unsafe cookie request needs an exactly allowed `Origin`, no contradicting `Sec-Fetch-Site` and the HMAC `X-CSRF-Token` (`403`). Exact-origin CORS with credentials (`app/auth/cors.py`, `PEBBLE_WEB_ORIGINS`, none by default); `Authorization` is not an allowed CORS request header |
+| Identity | The T2 placeholder dependency is gone. The request transaction looks the session up as its first statement and binds the account with the transaction-local `set_config` before the endpoint runs; `VerifiedIdentity` is built only in `app/auth/sessions.py` (test-enforced). The T2 PgBouncer isolation test now uses real bearer sessions |
+| Sessions (O1, correction C) | Lookup checks revocation, idle and absolute expiry, client type and an active, verified account; `last_seen_at` refreshed at most every 15 minutes with `idle_expires_at = LEAST(now() + idle, absolute_expires_at)`, as the last statement before commit (so the session row is never held while a request waits for the account lock) and claimed with `FOR UPDATE SKIP LOCKED` (so requests never wait for each other); at most 10 active sessions, least recently used revoked (`session_cap`) under the account lock, with victims locked and re-checked so a concurrent sign-out keeps its reason; Web sign-in revokes the session the browser already held for the same account |
+| Sign-in (N3, correction B) | Rate-limit transaction committed before anything else; read transaction (`CAST(:email AS public.citext)`); Argon2 on no connection (dummy hash for unknown accounts; over-long passwords and invalid addresses refused without hashing); final transaction locks the account row, re-reads state and credential version in a separate statement, stores a rehash, enforces the cap, inserts the session and resets the email-and-IP counters. One pooled connection at a time, none during hashing (test-enforced) |
+| Finding fixed during B2 | The first version read the credential version in the locking statement (`SELECT … JOIN … FOR UPDATE OF a`). After a lock wait PostgreSQL re-checks only the locked row, so the joined credential row came from the old snapshot, and a reset committed during the wait went unseen. The concurrency test caught it; the state is now read after the lock in its own statement |
+| Proxy (N6) | The documented local server command uses `--no-proxy-headers` (test-enforced); the application reads only the ASGI peer address. Rate-limit IP subjects are the IPv4 address or the IPv6 /64 (IPv4-mapped addresses count as IPv4) |
+| Independent review | No blocker. Fixed: the sliding refresh locked the session row before the account row (a deadlock between two account-locking requests, or with a sign-in enforcing the cap); the cap update could overwrite a concurrent sign-out; IPv6 clients were limited per address, not per /64; Web sign-in left the previously held session live. Tests strengthened: the cap race now releases every sign-in into its final transaction together; new deterministic tests for `SKIP LOCKED`, for no session lock while waiting for the account, and for the cap against a concurrent sign-out. Each new or strengthened test was shown to fail with its fix reverted |
+
+**Public routes (binding for B3).** Transport problems (ambiguous credentials, a bearer token
+from a browser, a refused Origin or CSRF token, an unknown session) are only *recorded* by the
+request session; `CurrentSession` raises them. A route that does not declare
+`CurrentSession` never sees them: a refused cookie request simply runs without identity. The
+unauthenticated B3 routes (registration, email verification, verification resend, password
+reset request and completion) must therefore enforce the browser rules themselves, as Web
+sign-in does: a request carrying `Origin` must carry exactly an allowed one, a request marked
+`Sec-Fetch-Site: cross-site` or `none` is refused, and neither may rely on
+`CurrentSession`. Requests without browser markers (the Android app) are not subject to
+Origin checks, and CSRF tokens do not apply because there is no session.
+
+**Not yet implemented (B3–B4):** registration, verification, resend, password reset and change, the outbox dispatcher, email, the maintenance pass and security events. B3 must take the account row lock first in reset and change, as sign-in does. Account deletion is not a T3 target: when M4 adds it, deleting the `app_auth.accounts` row cascades only to `app_auth` rows (nothing outside `app_auth` references it, test-enforced), and the profile tombstone and audit history in `app` are kept as approved.
 
 ## 13. Remaining Supabase references
 

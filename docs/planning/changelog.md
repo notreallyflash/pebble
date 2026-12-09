@@ -275,7 +275,7 @@ Transition phase T1 was implemented on `m4/preparation`. Awaiting a green GitHub
 
 **Not changed:** no Alembic revision, table or migration; the persistent `pebble-local` volume (no reset, migrate, down or up); `supabase/`, `backend/.env.local`, the A3 archive, `m4/preparation` and the T1 backup ref; no hosted resources.
 
-## 2026-12-09 — T2 accepted; T3 authentication approved; B1 implemented locally
+## 2026-12-09 — T2 accepted; T3 authentication approved; B1 accepted; B2 implemented locally
 
 **T2 accepted.** PR #10 was merged into `main` with merge commit `f90c1d6` after green GitHub CI runs 48261441703 (PR) and 48262952369 (`main`).
 
@@ -287,3 +287,5 @@ Transition phase T1 was implemented on `m4/preparation`. Awaiting a green GitHub
 - Dependencies: `argon2-cffi`, `email-validator` and `httpx` (now runtime).
 - Documentation: the T2 status was corrected everywhere it still said "awaiting review".
 - B1 review correction: email addresses are no longer trimmed; surrounding whitespace and control or format characters are refused, NFC is the only transformation, and case, dots and plus-tags are kept as submitted.
+- B1 accepted: committed as `6091fe8` on `t3/auth-foundation`; draft PR #11 (stays draft until B4); GitHub CI run 48280171689 green.
+- B2 (sessions, identity and transport), reviewed and committed on `t3/auth-foundation` (draft PR #11): Web and Android sign-in routes, current session (`GET /v1/auth/session`), sign-out (`DELETE /v1/auth/session`) and revoking other sessions (`POST /v1/auth/sessions/revoke-others`), the approved preflight paths, restored in the B2 review without aliases; cookie and bearer separation; Origin, Sec-Fetch-Site and CSRF checks; exact-origin CORS (`PEBBLE_WEB_ORIGINS`); in-transaction session lookup and identity binding replacing the T2 placeholder; sliding idle expiry and the 10-session cap; the three-transaction sign-in with the final re-check under the account lock. A concurrency test found and the fix removed a snapshot defect in that re-check (see the transition record). The documented local server command now disables proxy headers. An independent review found no blocker; its four findings (refresh lock order, cap overwriting a concurrent sign-out, IPv6 rate-limit subjects per /64, the orphaned previous Web session) are fixed with tests shown to fail without the fixes.
