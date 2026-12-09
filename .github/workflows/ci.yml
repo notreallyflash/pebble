@@ -1,0 +1,106 @@
+# Pebble minimal CI (transition phase T1).
+#
+# No repository secrets and no hosted database: the database job generates ephemeral
+# local credentials with the same runner developers use (infra/local/dbctl.py), masks
+# them in the log, and throws the whole Compose project away at the end.
+#
+# Actions are pinned to full commit SHAs (verified 2026-12-08 against the official
+# repositories' release tags). Update a pin only together with its version comment.
+
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  UV_VERSION: "0.13.13"
+  PYTHON_VERSION: "3.13"
+
+jobs:
+  quality:
+    name: Format, lint, types, unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up uv and Python
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+
+      - name: Install the locked environment
+        run: uv sync --locked --project backend
+
+      - name: Ruff format check, Ruff lint, mypy --strict
+        run: uv run --locked --project backend python infra/local/dbctl.py lint
+
+      - name: Unit tests (including the forward-only migration policy)
+        run: uv run --locked --directory backend python -m pytest tests/unit
+
+  database:
+    name: PostgreSQL, PgBouncer and migrations
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      CI: "true"
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up uv and Python
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+
+      - name: Install the locked environment
+        run: uv sync --locked --project backend
+
+      - name: Start pebble-local (generates ephemeral credentials)
+        run: uv run --locked --project backend python infra/local/dbctl.py up
+
+      - name: Bootstrap roles, schemas, citext, timeouts and SCRAM credentials
+        run: uv run --locked --project backend python infra/local/dbctl.py bootstrap
+
+      - name: Alembic upgrade from an empty database
+        run: uv run --locked --project backend python infra/local/dbctl.py migrate
+
+      - name: Database suite (runtime role through PgBouncer)
+        run: uv run --locked --project backend python infra/local/dbctl.py test
+
+      - name: Reset this job's database to empty
+        run: uv run --locked --project backend python infra/local/dbctl.py reset --yes --no-migrate
+
+      - name: Alembic stepwise upgrade through every revision
+        run: uv run --locked --project backend python infra/local/dbctl.py migrate --stepwise
+
+      - name: Database suite after the stepwise upgrade
+        run: uv run --locked --project backend python infra/local/dbctl.py test
+
+      - name: Container logs (on failure)
+        if: failure()
+        run: uv run --locked --project backend python infra/local/dbctl.py logs
+
+      - name: Remove this job's Compose project, network and volume
+        if: always()
+        run: uv run --locked --project backend python infra/local/dbctl.py ci-down --yes

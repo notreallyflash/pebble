@@ -1,14 +1,15 @@
 # Database design
 
-**Status:** Conceptual data model reflecting the approved [technical decisions](technical-decisions.md) (2026-12-06). It is not yet a migration. Table and column names are indicative. The schema is **not locked until the [UX review gate](../design/user-flows.md#ux-review-gate)** has passed; changes the five core flows require are applied here first. The schema will be implemented as **Supabase CLI SQL migrations** in `supabase/migrations/`, the single source of truth for database changes, starting in M4 ([system architecture](system-architecture.md#database-migrations)).
+**Status:** Conceptual data model reflecting the approved [technical decisions](technical-decisions.md) (2026-12-06). It is not yet a migration. Table and column names are indicative. The [UX review gate](../design/user-flows.md#ux-review-gate) passed on 2026-12-07 (M2 sign-off), so the schema is no longer waiting on it; changes the five core flows required are applied here. The [open items](#open-items) still block the parts they name. The schema will be implemented as **Alembic revisions** in the backend, the single source of truth for database changes ([system architecture](system-architecture.md#database-migrations)); this replaced Supabase CLI SQL migrations on 2026-12-08.
 
-**Platform:** Supabase PostgreSQL. Identity comes from Supabase Auth (`auth.users`).
+**Platform (since 2026-12-08):** Neon PostgreSQL, accessed through SQLAlchemy 2.x by the restricted runtime role `pebble_backend`. Application tables live in the `app` schema (RLS enabled on every table); authentication tables in `app_auth`; the Alembic version table in `pebble_migrations` ([transition record, section 5](architecture-transition-2026-12-08.md#5-database-architecture)). Identity comes from Pebble's own authentication tables ([identity and authentication tables](#identity-and-authentication-tables)). *Superseded:* Supabase PostgreSQL with identity from Supabase Auth (`auth.users`). Only the platform changed; every table, constraint and rule below is unchanged unless marked.
 
 ## Core entities
 
 | Table | Purpose | Key relationships |
 |---|---|---|
-| `profiles` | User profile and preferences; kept as an anonymised tombstone after account deletion | `id` equals the Supabase Auth user ID |
+| `app_auth.accounts`, sessions, single-use tokens, rate limits, email outbox | Sign-in identity, sessions and authentication support (added 2026-12-08; conceptual; `app_auth` schema) | See [identity and authentication tables](#identity-and-authentication-tables) |
+| `profiles` | User profile and preferences; kept as an anonymised tombstone after account deletion | `id` equals the account ID (previously the Supabase Auth user ID) |
 | `spaces` | Personal or family financial context | Created by a profile; has members |
 | `space_members` | Membership, role and membership status | Links profiles to spaces |
 | `invitations` | Family-space invitations | Belongs to a family space; issued by its Owner |
@@ -34,13 +35,13 @@
 "Idempotency columns" below means `client_request_id` and `client_request_hash`, defined in [Idempotency by table](#idempotency-by-table).
 
 ### `profiles`
-- `id` (equals `auth.users.id`; **no foreign key to `auth.users`**, so the tombstone can outlive the auth identity), `display_name`, `preferred_display_currency`, `status` (`active` | `deleted`), `deleted_at`, `version`, timestamps.
-- **System-created:** made together with the user's personal space and its owner membership on sign-up (database trigger or an idempotent backend call), so it has no idempotency columns ([idempotency by table](#idempotency-by-table)).
-- **No `updated_by`, intentionally:** a profile is edited only by its own user (RLS `id = auth.uid()`). The only other change is the system's anonymisation on account deletion. The editor is therefore always known, unlike space-scoped tables, which several members may edit. `version` still protects against concurrent edits from two of the user's devices.
+- `id` (equals `accounts.id`, previously `auth.users.id`; **no foreign key to the identity table**, so the tombstone can outlive the sign-in identity), `display_name`, `preferred_display_currency`, `status` (`active` | `deleted`), `deleted_at`, `version`, timestamps.
+- **System-created:** the profile is created with the account in the registration transaction (approved 2026-12-08; previously a database trigger on Supabase sign-up); the personal space and its owner membership are created by the idempotent bootstrap call after the user selects the currency (approved 2026-12-07). Neither has idempotency columns ([idempotency by table](#idempotency-by-table)).
+- **No `updated_by`, intentionally:** a profile is edited only by its own user (RLS `id = app.current_user_id()`; previously `auth.uid()`). The only other change is the system's anonymisation on account deletion. The editor is therefore always known, unlike space-scoped tables, which several members may edit. `version` still protects against concurrent edits from two of the user's devices.
 
 ### `spaces`
 - `id`, `type` (`personal` | `family`), `name`, `primary_currency` (`CHAR(3)`, ISO 4217, validated by the backend), `created_by` → `profiles`, `updated_by`, `archived_at`, `archived_by`, `version`, timestamps, idempotency columns.
-- **Creation:** a family space is created by a user request and carries a request ID. A personal space is system-created at sign-up, so its idempotency columns are null.
+- **Creation:** a family space is created by a user request and carries a request ID. A personal space is system-created by the idempotent bootstrap operation after the user explicitly selects its currency (approved 2026-12-07); it is never created automatically at sign-up, and its idempotency columns are null.
 - Partial unique index: one personal space per profile (`created_by` WHERE `type = 'personal'`).
 - `primary_currency` cannot change once the space has financial records.
 
@@ -50,12 +51,12 @@
 - **Exactly one** owner is maintained by the ownership-transfer and lifecycle operations, which run in one transaction, plus a deferred constraint trigger checking that every non-deleted family space has one active owner.
 - A personal space has exactly one membership, with role `owner` (trigger).
 - Ended memberships are kept, so historical attribution (`created_by`, `paid_by_profile_id`) stays valid. Re-inviting a former member reactivates their row; the audit log keeps the history.
-- **System-created:** rows come only from sign-up (personal space), family-space creation (Owner) and invitation acceptance, never from a direct create request, so there are no idempotency columns. Role and status changes use row locks or conditional updates, not `version`.
+- **System-created:** rows come only from the personal-space bootstrap after currency selection (the Owner membership of the personal space), family-space creation (Owner) and invitation acceptance, never from a direct create request, so there are no idempotency columns. Role and status changes use row locks or conditional updates, not `version`.
 
 ### `invitations`
-- `id`, `space_id` (family spaces only; trigger), `invited_email` (case-insensitive), `token_hash` (unique; the random token is shared as a link and never stored), `invited_by` → `profiles`, `status` (`pending` | `accepted` | `declined` | `revoked` | `expired`), `expires_at`, `responded_at`, `accepted_profile_id`, `created_at`, idempotency columns.
+- `id`, `space_id` (family spaces only; trigger), `invited_email` (case-insensitive), `token_hash` (unique; the random token is shared as a link and never stored), `invited_by` → `profiles`, `status` (`pending` | `accepted` | `declined` | `revoked` | `expired`), `expires_at` (seven calendar days from creation, approved 2026-12-07), `responded_at`, `accepted_profile_id`, `created_at`, idempotency columns.
 - Partial unique index: one pending invitation per `(space_id, invited_email)`.
-- Not edited after creation; it changes only through status transitions (conditional updates), so it has no `version`.
+- Not edited after creation; it changes only through status transitions (conditional updates), so it has no `version`. The Owner-only "reissue link" rotation replaces `token_hash`; the old link stops working immediately (approved 2026-12-07).
 - Acceptance is a conditional update (`WHERE status = 'pending' AND expires_at > now()`), so an invitation cannot be accepted twice. Who may view, accept or decline is defined by the invitation-token exception in [Access control](#access-control). Revocation sets `status = 'revoked'`. No email is sent by Pebble ([D12](technical-decisions.md#d12-invitation-delivery-approved)).
 
 ### `wallets`
@@ -135,10 +136,11 @@ Composite FKs use the default `MATCH SIMPLE`, so a null `wallet_id`, `destinatio
 - How "supported adjustments" (PRD) are represented is decided in M6; the `amount > 0` rule may be revisited then.
 
 ### `audit_log`
-- `id`, `space_id`, `entity_type`, `entity_id`, `action` (e.g. create, update, delete, archive, restore, membership change, ownership transfer), `actor_profile_id`, `occurred_at`, `changed_fields`, `before`, `after` (stored as IDs and values, **never names or contact details**), `request_metadata`.
-- Append-only: the application role has `INSERT` only. It is written in the same transaction as the change it records.
-- `actor_profile_id` is the authenticated user who requested the change. Whether and how a change with no user caller (invitation expiry) is recorded is open ([open items](#open-items)); such an event must never carry a borrowed or invented profile ID.
-- No member access through RLS. The API exposes an activity history built from it, using a field allowlist ([D8](technical-decisions.md#d8-change-history-approved)).
+- `id` (generated by the application), `space_id`, `entity_type`, `entity_id`, `action` (e.g. create, update, delete, archive, restore, membership change, ownership transfer, expiry), `actor_type` (`user` | `system`), `actor_profile_id` (nullable; set only when `actor_type = 'user'`), `occurred_at`, `changed_fields`, `before`, `after` (stored as IDs and values, **never names or contact details**), `request_metadata`.
+- Append-only: the runtime role has `INSERT` only, with no unrestricted `SELECT`. IDs are generated by the application, so inserts need neither `SELECT` nor `RETURNING`. It is written in the same transaction as the change it records.
+- For a user-requested change, `actor_type = 'user'` and `actor_profile_id` is the authenticated user who requested it. A change with no user caller (invitation expiry) uses `actor_type = 'system'` with a null `actor_profile_id` (approved 2026-12-07); it never carries a borrowed or invented profile ID.
+- An idempotent replay writes no audit entry: the audit insert happens in the same savepoint as the record insert, or after the replay decision, so a replay never leaves an orphan audit row.
+- No member access through RLS. The API reads activity history only through a narrowly scoped `SECURITY DEFINER` function that checks active membership and returns an explicit field allowlist ([D8](technical-decisions.md#d8-change-history-approved)). Its implementation belongs to the M4 identity and space foundation.
 
 ## Wallet balances
 
@@ -160,20 +162,20 @@ Composite FKs use the default `MATCH SIMPLE`, so a null `wallet_id`, `destinatio
 
 - **Single-row records:** every financial event (including a transfer) is one row, so there are no multi-row writes that could be partially applied.
 - **One transaction per write:** each user-requested write and its `audit_log` entry, attributed to the requesting user, commit in one database transaction.
-- **System-initiated writes** (for example invitation expiry, if its status is persisted): whether and how they are recorded in `audit_log` is an [open decision](#open-items). They are never attributed to a user who did not request them.
+- **System-initiated writes** (invitation expiry, whose stored status is set inside write transactions): recorded in `audit_log` with `actor_type = 'system'` and a null actor, in the same transaction (approved 2026-12-07). They are never attributed to a user who did not request them.
 - **Idempotent creation:** see [Idempotency by table](#idempotency-by-table) and the API-level [idempotency contract](system-architecture.md#idempotency-contract).
 - **Optimistic concurrency:** every table whose fields users edit (`profiles`, `spaces`, `wallets`, `categories`, `transactions`, `budgets`, `savings_goals`, `goal_contributions`) has `version`; updates require the current `version`, and a stale version is rejected (HTTP 409).
-- **State transitions instead of edits:** `space_members` (ownership transfer, leaving, removal) and `invitations` (accept, decline, revoke; expiry persistence is open) change only through row locks or conditional updates inside one transaction, so they have no `version`. Space archiving and unarchiving are also state transitions. Rules: [State transitions](#state-transitions).
+- **State transitions instead of edits:** `space_members` (ownership transfer, leaving, removal) and `invitations` (accept, decline, revoke, reissue link, expiry) change only through row locks or conditional updates inside one transaction, so they have no `version`. Space archiving and unarchiving are also state transitions. Rules: [State transitions](#state-transitions).
 - **Append-only:** `audit_log` is never updated.
 
 ## Idempotency by table
 
 **Columns** (on the eight tables below, whose rows users create by request):
-- `client_request_id` `UUID`, nullable. It is null only for rows the system creates itself (the personal space at sign-up, seeded categories). `profiles` and `space_members` are always system-created and have no idempotency columns.
+- `client_request_id` `UUID`, nullable. It is null only for rows the system creates itself (the personal space created by the bootstrap operation, seeded categories). `profiles` and `space_members` are always system-created and have no idempotency columns.
 - `client_request_hash` `BYTEA`, nullable together with `client_request_id`: SHA-256 of the canonical JSON of the normalised request payload ([contract](system-architecture.md#idempotency-contract)).
 - `CHECK ((client_request_id IS NULL) = (client_request_hash IS NULL))`.
 - **Uniqueness:** `UNIQUE (<actor column>, client_request_id)` on each table. Scope = one authenticated user and one resource type (one table). PostgreSQL treats null keys as distinct, so system-created rows never conflict.
-- The actor column is always set by the backend from the verified JWT `sub`, never from client input.
+- The actor column is always set by the backend from the verified session's account ID (previously the verified JWT `sub`), never from client input.
 
 | Create operation | Table | Actor column | Uniqueness | Additional natural key | Replay response |
 |---|---|---|---|---|---|
@@ -186,13 +188,14 @@ Composite FKs use the default `MATCH SIMPLE`, so a null `wallet_id`, `destinatio
 | Create savings goal | `savings_goals` | `created_by` | `UNIQUE (created_by, client_request_id)` | none | `200`, the goal |
 | Record goal contribution | `goal_contributions` | `created_by` | `UNIQUE (created_by, client_request_id)` | none | `200`, the contribution |
 
-**Invitation replay note (proposed, to confirm at the UX review gate):** only the token's hash is stored, so a replay cannot return the original link. The replay returns the invitation without a link, and the Owner obtains a working link through an Owner-only "reissue link" operation that replaces `token_hash` (any earlier link stops working). This affects only the rare case where the first response was lost.
+**Invitation replay note (approved 2026-12-07):** only the token's hash is stored, so a replay cannot return the original link. The replay returns the invitation without a link, and the Owner obtains a working link through the Owner-only "reissue link" operation that replaces `token_hash` (any earlier link stops working immediately). This affects only the rare case where the first response was lost.
 
 **Operations made idempotent by other mechanisms** (no request ID):
 
 | Operation | Mechanism | Repeat response |
 |---|---|---|
-| Sign-up: profile, personal space and owner membership | Natural keys: `profiles.id` = auth user ID; one personal space per profile; membership PK. Inserts use `ON CONFLICT DO NOTHING` | Existing rows; nothing new written |
+| Registration: account and profile | One transaction creates both; `profiles.id` = account ID (previously the auth user ID) | Not repeatable as a create: an existing email receives the generic registration response ([transition record, section 6.6](architecture-transition-2026-12-08.md#66-enumeration-resistance)) |
+| Personal-space bootstrap (after the user selects the currency): personal space and owner membership | Natural keys: one personal space per profile; membership PK. Inserts use `ON CONFLICT DO NOTHING` | Existing rows; nothing new written |
 | Category seeding | Runs inside the space-creation transaction, so it happens once per space | Not separately callable |
 | Updates (all editable tables) | Optimistic concurrency on `version` | Stale version: `409` |
 | Soft deletes (transactions, goal contributions) and wallet archiving | Conditional update `WHERE deleted_at IS NULL` or `WHERE archived_at IS NULL` | Already deleted or archived: `204`; nothing written |
@@ -204,7 +207,7 @@ These operations change the state of an existing membership, invitation or space
 
 **Rules common to all of them:**
 - **Authorisation:** as defined once in [Access control](#access-control). Accept and decline use the invitation-token exception; every other operation here uses the space-membership rule, with permissions from [PRD section 13](../product/product-requirements.md#13-account-and-space-lifecycle). Two narrow, row-level cases are stated in their rows: the ownership-transfer no-change repeat, and leaving after the membership has already ended.
-- **Audit:** each user-requested transition, on first success, writes its state change and one `audit_log` entry attributed to the requesting user (`actor_profile_id`), in the same database transaction. Invitation expiry is not user-requested; whether and how it appears in `audit_log` is an [open item](#open-items), and no audit behaviour is assumed for it.
+- **Audit:** each user-requested transition, on first success, writes its state change and one `audit_log` entry attributed to the requesting user (`actor_type = 'user'`, `actor_profile_id`), in the same database transaction. Invitation expiry is not user-requested; when a write transaction stores it, the same transaction writes an `audit_log` entry with `actor_type = 'system'` and no actor (approved 2026-12-07).
 - **Repeat after success:** returns the same success response as the original request, writes nothing and adds no audit entry.
 - **Conflicting state:** returns `409` with a problem type that names the current state (for example `invitation-expired`, `owner-cannot-leave`).
 
@@ -213,7 +216,7 @@ These operations change the state of an existing membership, invitation or space
 | Accept invitation | The signed-in invitee, with a verified email matching `invited_email` | Conditional update `WHERE status = 'pending' AND expires_at > now()` to `accepted`, and in the same transaction an insert or reactivation of the `space_members` row as an active Member | `200` with the membership | Already accepted by the same profile: `200` with the membership | Accepted by another profile, declined, revoked or expired: `409`. Already an active member of the space: `409` (`already-member`). Token, session or email checks fail: as in [Access control](#access-control) |
 | Decline invitation | The signed-in invitee, as above | Conditional update `WHERE status = 'pending' AND expires_at > now()` to `declined` | `200` with the invitation | Already declined by the same invitee: `200` | Accepted, revoked or expired: `409` |
 | Revoke invitation | The active Owner | Conditional update `WHERE status = 'pending'` to `revoked` | `204` | Already revoked: `204` | Accepted, declined or expired: `409` |
-| Invitation expiry | The system (no caller) | **Reads never write.** A read treats a `pending` invitation whose `expires_at <= now()` as expired in its response, without changing the row. Write operations already guard on `expires_at > now()` (accept, decline), so an expired invitation cannot be acted on whatever its stored status. A new invitation to the same email must not be blocked by an expired one; how that is achieved depends on the persistence mechanism. **Open:** when and how the stored `status` becomes `expired`: inside the write transactions that touch the invitation, by a scheduled job, or never stored (expiry always derived). See [open items](#open-items); the expiry period is also open. **Audit:** expiry is never attributed to the Owner, the invitee or any user whose request encounters it, and no profile ID is invented; its audit representation is open | Not a request | Not applicable | Accepting or declining an expired invitation: `409` (`invitation-expired`) |
+| Invitation expiry | The system (no caller) | **Reads never write.** A read treats a `pending` invitation whose `expires_at <= now()` as expired in its response, without changing the row. Write operations already guard on `expires_at > now()` (accept, decline), so an expired invitation cannot be acted on whatever its stored status. A new invitation to the same email must not be blocked by an expired one. **Approved 2026-12-07:** the expiry period is seven calendar days from creation; the stored `status` becomes `expired` inside the write transactions that touch the invitation, which expire stale pending invitations (for example before allowing a replacement invitation to the same email); reads stay side-effect-free. **Audit:** expiry is never attributed to the Owner, the invitee or any user whose request encounters it; it is recorded with `actor_type = 'system'` and no profile ID | Not a request | Not applicable | Accepting or declining an expired invitation: `409` (`invitation-expired`) |
 | Transfer ownership | The active Owner. **Narrow exception:** any active member receives the no-change repeat response described here; it changes nothing and reveals only roles that every member can already see | One transaction: lock the space's active `space_members` rows (`FOR UPDATE`); check that the caller is the active Owner and the target is an active Member; set the caller's role to `member` and the target's to `owner`. The deferred trigger confirms exactly one active Owner at commit | `200` with the current Owner and members' roles | **The requested new Owner is already the active Owner** (for example, an earlier request succeeded): `200` with the current roles and no change. Any active member may receive this response, because roles are visible to all members | Every other request from someone who is not the active Owner: `403` from an active Member, `404` from a non-member. Target is not an active member (left, removed or never joined): `409` (`not-active-member`). Concurrent transfers are serialised by the row locks; the later one then sees the new state |
 | Remove a member | The active Owner | Conditional update `WHERE space_id = … AND profile_id = … AND status = 'active' AND role = 'member'` to `removed`, setting `ended_at` and `ended_by` | `204` | Membership already `removed`: `204`. Already ended by the member leaving: `204`, with status kept as `left` | Target is the Owner, including the caller: `409` (`owner-cannot-be-removed`). No membership row for that profile in the space: `404` |
 | Leave a family space | An active Member, for their own membership only | Conditional update `WHERE profile_id = caller AND status = 'active' AND role = 'member'` to `left`, setting `ended_at` | `204` | Caller's membership already `left` or `removed`: `204`. The non-member `404` rule is not applied here, because the caller holds an ended membership in this space | Caller is the Owner: `409` (`owner-cannot-leave`); the Owner must transfer ownership first, or archive or delete the space if no other members remain. Personal spaces cannot be left |
@@ -232,8 +235,25 @@ Backend authorisation enforces the rules below. RLS mirrors them as defence in d
   - With a match, the invitee sees only the invitation (space name, inviter's display name, status, expiry) and may only accept or decline it.
   - The token grants no access to the space's records, members or other endpoints. Access begins only when acceptance creates an active membership.
 - **Personal spaces:** accessible only to their owner. No family role grants access to personal-space records.
-- **Membership helpers:** RLS policies use `SECURITY DEFINER` helper functions (e.g. `is_active_member(space_id)`, `member_role(space_id)`) with a fixed `search_path`.
+- **RLS mode:** `ENABLE ROW LEVEL SECURITY` on every `app` table, without `FORCE` by default ([transition record, section 5.6](architecture-transition-2026-12-08.md#56-row-level-security-and-function-security)).
+- **Membership helpers:** RLS policies use narrow `SECURITY DEFINER` helper functions (e.g. `is_active_member(space_id)`, `member_role(space_id)`) owned by `pebble_owner`, with an empty fixed `search_path`, fully qualified references, no dynamic SQL, restricted arguments and results, no `PUBLIC` execute and explicit `EXECUTE` for `pebble_backend`. The caller's identity comes from `app.current_user_id()` (`SECURITY INVOKER`), which reads the transaction-local `pebble.user_id` setting ([transition record, section 5.5](architecture-transition-2026-12-08.md#55-request-identity-and-appcurrent_user_id)).
 - **Audit log:** `audit_log` is not readable by members.
+
+## Identity and authentication tables
+
+**Added 2026-12-08; schema `app_auth` approved (no RLS; explicit restricted grants; backend-only). Columns are conceptual and pending approval of the open authentication decisions** ([transition record, sections 6 and 10](architecture-transition-2026-12-08.md#6-authentication-architecture)). Names and columns are indicative; lifetimes, thresholds and policies are deliberately not set here.
+
+| Table | Purpose | Key rules |
+|---|---|---|
+| `accounts` | Sign-in identity | `id` (the profile shares it); `email` `citext` with a plain `UNIQUE` constraint (accounts are hard-deleted); `password_hash` (Argon2id); `email_verified_at`; `status`; timestamps. Deleted on account deletion, leaving the profile tombstone |
+| `sessions` | Server-side sessions for Web (cookie) and Android (bearer) | `token_hash` (SHA-256 of the opaque token, unique; the token itself is never stored); `account_id`; client type; created, last seen, expiry and `revoked_at`. All of an account's sessions are revoked on password reset and deleted on account deletion |
+| `account_tokens` (or one table per purpose) | Email verification and password reset | `token_hash` unique; `purpose`; `account_id`; `expires_at`; `used_at`. Consumed once with a conditional update `WHERE used_at IS NULL AND expires_at > now()`; issuing a new token invalidates earlier unused ones of the same purpose |
+| `rate_limits` | Database-backed rate limiting | Keyed by action and a keyed hash (HMAC) of the subject (email, account or client IP), never raw values; window counters; expired rows purged |
+| `email_outbox` | Verification and reset emails queued in the request transaction and sent after the response, so timing does not reveal account existence | Deleted for the account on account deletion |
+
+- All tables above live in `app_auth`. They are not member-visible and are never exposed through the activity history.
+- Invitation tokens stay in `invitations` ([invitations](#invitations)) and are not merged with these tokens.
+- An account whose email is not verified cannot accept an invitation, as before.
 
 ## Indexes (initial)
 
@@ -259,7 +279,7 @@ Product rules: [PRD section 13](../product/product-requirements.md#13-account-an
 | Ownership transfer | In one transaction: the previous owner's role → `member`, the new owner's role → `owner`; audited. |
 | Family space archived | `archived_at` set; writes rejected; pending invitations → `revoked`. |
 | Family space permanently deleted | Allowed only when the space is archived and the Owner is its only active member. The space and its space-scoped rows are deleted. Retention of its audit entries is flagged for legal review. |
-| Account deleted | The personal space and its rows are deleted, along with family spaces where the user is the only active member. Other memberships → `left`. Profile → tombstone (`status = 'deleted'`, name and contact details removed). Matching `invitations.invited_email` values are removed. The Supabase Auth user is deleted. Shared records and audit entries keep the tombstone ID and show "Former member (account deleted)". |
+| Account deleted | The personal space and its rows are deleted, along with family spaces where the user is the only active member. Other memberships → `left`. Profile → tombstone (`status = 'deleted'`, name and contact details removed). Matching `invitations.invited_email` values are removed. The sign-in identity (`app_auth.accounts` row), all sessions, all outstanding verification and reset tokens and the account's queued emails are deleted (previously: the Supabase Auth user is deleted). Shared records and audit entries keep the tombstone ID and show "Former member (account deleted)". |
 
 Statutory retention periods, backup persistence and erasure obligations are **not defined here** and are flagged for legal and privacy-policy review.
 
@@ -290,11 +310,11 @@ erDiagram
 | Item | Blocks |
 |---|---|
 | Approve the [default category list](technical-decisions.md#proposed-default-category-list) | Category seeding (M5, step 6) |
-| [UX review gate](../design/user-flows.md#ux-review-gate) outcome | Locking the schema; M4 foundation (step 4 onward) |
-| Invitation replay: confirm the "reissue link" mechanism ([idempotency by table](#idempotency-by-table)) | Invitation endpoints (M4 foundation) |
-| Invitation expiry period | Invitation endpoints (M4 foundation) |
-| Invitation expiry persistence: stored `status = 'expired'` set in write transactions, by a scheduled job, or never stored (always derived), including how the one-pending-invitation index treats expired rows ([state transitions](#state-transitions)). Reads do not write in any option | Invitation endpoints (M4 foundation) |
-| Audit attribution of system events such as invitation expiry: for example, a nullable `actor_profile_id` with an explicit actor type (`user` or `system`), or no separate audit entry because `status` and `expires_at` already record the expiry ([`audit_log`](#audit_log), [state transitions](#state-transitions)) | Audit foundation and invitation endpoints (M4 foundation) |
+| ~~[UX review gate](../design/user-flows.md#ux-review-gate) outcome~~ **Resolved:** passed 2026-12-07 ([changelog](../planning/changelog.md)) | No longer blocks locking the schema or the M4 foundation |
+| ~~Invitation replay: confirm the "reissue link" mechanism ([idempotency by table](#idempotency-by-table))~~ **Resolved (2026-12-07):** a minimal Owner-only token rotation ("reissue link") is included; the old token stops working immediately and only token hashes are stored ([changelog](../planning/changelog.md#2026-12-07--m4-decisions-approved-and-stage-a2-local-supabase)) | No longer blocks Invitation endpoints (M4 foundation) |
+| ~~Invitation expiry period~~ **Resolved (2026-12-07):** seven calendar days from creation, stored as `expires_at` ([changelog](../planning/changelog.md#2026-12-07--m4-decisions-approved-and-stage-a2-local-supabase)) | No longer blocks Invitation endpoints (M4 foundation) |
+| ~~Invitation expiry persistence: stored `status = 'expired'` set in write transactions, by a scheduled job, or never stored (always derived), including how the one-pending-invitation index treats expired rows ([state transitions](#state-transitions)). Reads do not write in any option~~ **Resolved (2026-12-07):** an explicit stored `expired` status; reads stay side-effect-free, and write transactions expire stale pending invitations before allowing a replacement invitation ([changelog](../planning/changelog.md#2026-12-07--m4-decisions-approved-and-stage-a2-local-supabase)) | No longer blocks Invitation endpoints (M4 foundation) |
+| ~~Audit attribution of system events such as invitation expiry: for example, a nullable `actor_profile_id` with an explicit actor type (`user` or `system`), or no separate audit entry because `status` and `expires_at` already record the expiry ([`audit_log`](#audit_log), [state transitions](#state-transitions))~~ **Resolved (2026-12-07):** nullable `actor_profile_id` with an explicit actor type (`user` or `system`); audit writes stay atomic with the change ([changelog](../planning/changelog.md#2026-12-07--m4-decisions-approved-and-stage-a2-local-supabase)) | No longer blocks Audit foundation and invitation endpoints (M4 foundation) |
 | Whether ownership transfer and member removal are allowed while a family space is archived ([state transitions](#state-transitions)) | Membership endpoints (M4 foundation) |
 | Wallet `opening_date` semantics: records dated before it, and balances for dates before it ([wallet balances](#wallet-balances)) | Historical balances and transaction date validation (M5) |
 | Monthly budget model: one standing limit or a limit per month | Budgets (M6) |

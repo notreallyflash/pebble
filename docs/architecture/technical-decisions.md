@@ -1,8 +1,10 @@
 # Technical decisions — domain rules, data model and API foundation
 
-**Status:** D1–D15 approved by the product owner on 2026-12-06, together with the M4 repository and migration choices. **Still proposed:** the [default category list](#proposed-default-category-list). **Deferred:** [refund handling](#p1-refund-handling-deferred).
+**Status:** D1–D15 approved by the product owner on 2026-12-06, together with the M4 repository choice (one monorepo, still current). The 2026-12-06 M4 **migration** choice (Supabase CLI SQL migrations) is **superseded** by Alembic (2026-12-08); current database, role and migration decisions are in the [architecture transition record](architecture-transition-2026-12-08.md#5-database-architecture). **Still proposed:** the [default category list](#proposed-default-category-list). **Deferred:** [refund handling](#p1-refund-handling-deferred).
 
-**Stack:** Kotlin and Jetpack Compose (Android), Next.js and TypeScript (Web), Python and FastAPI (backend), Supabase Auth, Supabase PostgreSQL, OpenAPI.
+**Stack (approved 2026-12-08):** Kotlin and Jetpack Compose (Android), Vite, React and TypeScript (Web), Python and FastAPI (backend), Neon PostgreSQL, SQLAlchemy 2.x, Alembic, first-party backend-managed authentication with server-side sessions, OpenAPI. Hosting: Vercel (Web), Render (backend, subject to review). See the [architecture transition record](architecture-transition-2026-12-08.md).
+
+*Superseded stack (2026-12-06 to 2026-12-08):* Next.js and TypeScript (Web), Supabase Auth, Supabase PostgreSQL, Supabase CLI migrations, no ORM. **The pivot changed technology only; D1–D15 below are unchanged.**
 
 ## Where each decision lives
 
@@ -13,6 +15,7 @@ To keep one canonical version of each rule:
 | Product rules and requirements | [PRD](../product/product-requirements.md), especially sections 5, 6 and 13 |
 | Schema, constraints, balance formula and lifecycle data effects | [Database design](database-design.md) |
 | Security model, repository structure, migrations and API conventions | [System architecture](system-architecture.md) |
+| Technology pivot of 2026-12-08: superseded decisions, roles, authentication design, open technical decisions, risks and transition phases | [Architecture transition record](architecture-transition-2026-12-08.md) |
 | Schedule | [Roadmap](../planning/roadmap.md) and [milestones](../planning/milestones.md) |
 | Decision rationale, the role matrix, provisional proposals and implementation sequence | This document |
 
@@ -152,6 +155,7 @@ To keep one canonical version of each rule:
 
 - **Rule:** shareable invitation links through the Android share sheet, bound to the invited email and accepted only with a verified matching email; no email provider. Canonical: [PRD section 5, Family spaces](../product/product-requirements.md#5-functional-requirements).
 - **Why:** removes the need for a transactional email provider while keeping acceptance bound to one verified identity, so a forwarded link is useless to anyone else.
+- **Note (2026-12-08, rule unchanged):** invitations are still never emailed. Since the move to first-party authentication, Pebble does need a transactional email provider for account verification and password reset, which Supabase Auth previously sent. The "no email provider" rationale now applies to invitations only ([transition record](architecture-transition-2026-12-08.md#3-unchanged-domain-and-product-rules)).
 - **Flow:** [F4](../design/user-flows.md#f4-family-invitations). **Data:** [database design](database-design.md#invitations).
 
 ## D13. Quick-add default wallet (approved)
@@ -191,13 +195,15 @@ To keep one canonical version of each rule:
 
 Gate G1 is the [UX review gate](../design/user-flows.md#ux-review-gate). Steps 1–3 may run before it; nothing after it starts until it passes.
 
+**Revised 2026-12-08.** Steps 2 and 3 as originally written are **superseded** by the technology pivot; their replacement is phases T1–T6 of the [transition plan](architecture-transition-2026-12-08.md#12-phased-implementation-plan), which run before step 4. Step 1 was completed as stage A1 (repository hygiene); its remaining parts move: minimal CI into T1, CI expansion and secrets scanning into T5, empty client projects into T6. In steps 4–11 only the technology changes: "RLS" means `ENABLE ROW LEVEL SECURITY` with the Pebble identity helper `app.current_user_id()` instead of `auth.uid()`, the profile is created by the registration transaction instead of a sign-up trigger, and the Web companion uses Vite and React. Superseded wording is kept in the table and marked.
+
 | Step | Milestone | Work | Exit check |
 |---|---|---|---|
 | 1 | M4 (preparation) | Monorepo scaffolding (`backend/`, `web/`, `android/`, `supabase/`, `docs/`, `tests/`); CI for lint and tests; secrets handling; per-stack `.gitignore` additions; empty Android and Web projects | CI green on an empty skeleton; no secrets in Git |
-| 2 | M4 (preparation) | Local Supabase via the Supabase CLI; **Supabase CLI SQL migrations** set up as the single source of truth (no financial schema yet) | Local stack starts; migration pipeline runs in CI |
-| 3 | M4 (preparation) | FastAPI skeleton: Supabase JWT verification, per-request RLS claims mechanism, problem-details errors, the [idempotency contract](system-architecture.md#idempotency-contract) as shared middleware or helpers, generated OpenAPI | An authenticated request reaches a health endpoint under RLS settings |
+| 2 | M4 (preparation) | ~~Local Supabase via the Supabase CLI; Supabase CLI SQL migrations set up as the single source of truth (no financial schema yet)~~ **Superseded 2026-12-08** (completed locally as stage A2, `623cba5`). Replaced by T1: root `compose.yaml` (PostgreSQL 17, PgBouncer, Mailpit), role bootstrap, forward-only Alembic baseline, pytest database tests, minimal CI | [T1 exit criteria](architecture-transition-2026-12-08.md#t1-entry-and-exit-criteria) |
+| 3 | M4 (preparation) | ~~FastAPI skeleton: Supabase JWT verification, per-request RLS claims mechanism~~ **Superseded 2026-12-08** (built as uncommitted stage A3, archived). Replaced by T2 (SQLAlchemy skeleton, transaction-local identity, problem-details errors, the [idempotency contract](system-architecture.md#idempotency-contract), generated OpenAPI) and T3 (first-party authentication) | T2 and T3 exit criteria |
 | G1 | M2 | **UX review gate:** F1–F5 reviewed; data and API implications confirmed | Gate outcome recorded in the changelog |
-| 4 | M4 (foundation) | Identity and spaces schema: profiles, spaces, memberships, invitations, audit log; RLS; sign-up trigger creating the profile and personal space | Cross-space isolation tests pass |
+| 4 | M4 (foundation) | Identity and spaces schema: profiles, spaces, memberships, invitations, audit log; RLS; ~~sign-up trigger creating the profile and personal space~~ (superseded: the profile is created by the registration transaction in T3; the personal space by the idempotent bootstrap call after currency selection, as approved on 2026-12-07) | Cross-space isolation tests pass |
 | 5 | M4 (foundation) | Spaces, membership and invitation endpoints implementing D2 and D12 | Vertical slice: sign up → personal space → create family → share invitation → accept with verified email |
 | 6 | M5 | Wallets, seeded categories (D7), transactions (income, expense, transfer, contribution, personally paid), `wallet_balances`, activity history (D8), dashboard and overview reads, optimistic locking | Invariant tests (including property-based tests for balances and transfers) and isolation tests pass |
 | 7 | M6 | One overall monthly budget, savings goals and goal contributions (personal spaces), backend only; runs in parallel with step 8 | Domain tests pass |
