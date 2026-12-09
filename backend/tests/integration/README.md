@@ -1,8 +1,26 @@
 # Backend integration tests
 
-Reserved for tests that exercise the FastAPI application against a real local
-database (transition phase T2 onwards): request handling, the startup role guard,
-and the transaction-scoped identity set by the backend.
+Tests that run the FastAPI application against the real local stack, with the runtime
+role `pebble_backend` through PgBouncer (transition phase T2 onwards). They run with the
+database suite: `npm run db:test` (or `npm run db:check`). To run only these:
+`npm run db:test -- -- tests/integration`.
 
-T1 has no application yet, so this folder intentionally holds no tests. The database
-and PgBouncer security suite for T1 lives in `../database/`.
+- `test_startup_guard.py`: the guard accepts the real runtime role, returns its connection,
+  and refuses the owner; the engine refuses an owner URL; the app starts and disposes.
+- `test_request_lifecycle.py`: identity is transaction-local and never leaks across pooled
+  connections. The test pins one of PgBouncer's two server connections with an open read-only
+  runtime transaction, so every application request must reuse the other one. It asserts that
+  reuse (one backend PID for every request) before checking that each request saw only its own
+  identity or none. Headers, query parameters and cookies cannot set the identity (in T2 this
+  holds trivially, since no identity source exists; the test guards T3's authentication).
+  Commit, rollback and a
+  failed commit are observed from another session with `LISTEN`/`NOTIFY`; statement and lock
+  timeouts and pool exhaustion map to 503 problems.
+- `test_security_boundaries.py`: the test process has no `PEBBLE_MIGRATION_DATABASE_URL`, and the
+  owner password is held only by `PEBBLE_TEST_OWNER_URL` (for the owner fixtures); privileged statements
+  fail as bare 500 problems without database details and leave nothing behind; the pool is
+  healthy afterwards.
+
+Every statement is read-only, refused, or rolled back; nothing persists. The owner login is
+used only for direct catalog checks and to listen for notifications. RLS isolation of
+application data is not tested here yet: T2 has no application tables (M4).

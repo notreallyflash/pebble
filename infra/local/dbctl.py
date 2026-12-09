@@ -79,6 +79,11 @@ MIGRATION_URL_ENV = "PEBBLE_MIGRATION_DATABASE_URL"
 TEST_OWNER_URL_ENV = "PEBBLE_TEST_OWNER_URL"
 TEST_RUNTIME_URL_ENV = "PEBBLE_TEST_RUNTIME_URL"
 TEST_POOLER_RESTARTED_ENV = "PEBBLE_TEST_POOLER_RESTARTED_AT"
+# The FastAPI application's own runtime setting (backend/app/config.py), used by the
+# integration suite. It always carries the PgBouncer URL for pebble_backend.
+APP_RUNTIME_URL_ENV = "PEBBLE_DATABASE_URL"
+# Suites run by `db:test` / `db:check`, relative to backend/, in this order.
+DATABASE_TEST_PATHS = ("tests/database", "tests/integration")
 
 SCRAM_VERIFIER = re.compile(
     r"^SCRAM-SHA-256\$[0-9]+:[A-Za-z0-9+/]+={0,2}\$[A-Za-z0-9+/]+={0,2}:[A-Za-z0-9+/]+={0,2}$"
@@ -117,8 +122,11 @@ def _register_secret(value: str) -> None:
 # ----------------------------------------------------------------------- processes
 
 
-def _child_env(extra: Mapping[str, str] | None = None) -> dict[str, str]:
-    env = {k: v for k, v in os.environ.items() if not k.startswith("COMPOSE_")}
+def _child_env(
+    extra: Mapping[str, str] | None = None, *, drop: Iterable[str] = ()
+) -> dict[str, str]:
+    dropped = set(drop)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("COMPOSE_") and k not in dropped}
     if extra:
         env.update(extra)
     return env
@@ -132,6 +140,7 @@ def run(
     check: bool = True,
     cwd: Path | None = None,
     env: Mapping[str, str] | None = None,
+    drop_env: Iterable[str] = (),
 ) -> subprocess.CompletedProcess[bytes]:
     """Run an argument-array subprocess (never through a shell)."""
     # Fixed argument arrays with shell=False (S603/S607 are reviewed in pyproject.toml).
@@ -141,7 +150,7 @@ def run(
         stdout=subprocess.PIPE if capture else None,
         stderr=subprocess.PIPE if capture else None,
         cwd=cwd,
-        env=_child_env(env),
+        env=_child_env(env, drop=drop_env),
         check=False,
         shell=False,
     )
@@ -655,6 +664,9 @@ def _pytest(paths: Iterable[str], extra_env: Mapping[str, str], pytest_args: Seq
         [sys.executable, "-m", "pytest", *paths, *pytest_args],
         cwd=BACKEND_DIR,
         env=extra_env,
+        # db:check exported the owner URL for Alembic in this process; the test process (and
+        # the application under test) must never inherit it.
+        drop_env=(MIGRATION_URL_ENV,),
         check=False,
     )
     if result.returncode != 0:
@@ -662,19 +674,26 @@ def _pytest(paths: Iterable[str], extra_env: Mapping[str, str], pytest_args: Seq
 
 
 def cmd_test(args: argparse.Namespace) -> None:
+    """Database suite, then the application integration suite, in one pytest run.
+
+    Neither suite resets, migrates or deletes anything. URLs reach pytest only through the
+    child process environment; the application reads the runtime URL as its own setting.
+    """
     ensure_secrets()
     require_running("postgres", "pgbouncer")
     restarted_at = restart_pooler()
+    runtime = runtime_url()
     env = {
         TEST_OWNER_URL_ENV: owner_url(),
-        TEST_RUNTIME_URL_ENV: runtime_url(),
+        TEST_RUNTIME_URL_ENV: runtime,
         TEST_POOLER_RESTARTED_ENV: restarted_at,
+        APP_RUNTIME_URL_ENV: runtime,
     }
-    _pytest(["tests/database"], env, args.pytest_args)
+    _pytest(list(DATABASE_TEST_PATHS), env, args.pytest_args)
 
 
 def cmd_check(args: argparse.Namespace) -> None:
-    """Non-destructive: health, revision state and the database suite on the current stack."""
+    """Non-destructive: health, revision state, then the database and integration suites."""
     ensure_secrets()
     require_running("postgres", "pgbouncer", "mailpit")
     _migration_env()
@@ -845,8 +864,8 @@ def build_parser() -> argparse.ArgumentParser:
     migrate.add_argument("--stepwise", action="store_true", help="upgrade one revision at a time")
     migrate.set_defaults(func=cmd_migrate)
     for name, func, text in (
-        ("test", cmd_test, "database suite (runtime role through PgBouncer)"),
-        ("check", cmd_check, "non-destructive: revision state + database suite"),
+        ("test", cmd_test, "database and integration suites (runtime role through PgBouncer)"),
+        ("check", cmd_check, "non-destructive: revision state + database and integration"),
     ):
         p = sub.add_parser(name, help=text)
         p.add_argument("pytest_args", nargs=argparse.REMAINDER)
