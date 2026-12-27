@@ -124,6 +124,17 @@ def test_settings_model_has_only_the_runtime_database_url() -> None:
         "hibp_enabled",
         "hibp_base_url",
         "web_origins",
+        "smtp_host",
+        "smtp_port",
+        "smtp_security",
+        "smtp_timeout_seconds",
+        "mail_from",
+        "web_base_url",
+        "email_poll_interval_seconds",
+        "maintenance_enabled",
+        "maintenance_interval_seconds",
+        "environment",
+        "auth_worker_enabled",
     }
     assert not any("migration" in name or "owner" in name for name in fields)
 
@@ -338,3 +349,87 @@ def test_breached_password_check_defaults_and_https_only(
     ):
         with pytest.raises(ValidationError):
             make_settings(VALID, hibp_base_url=bad)
+
+
+# ------------------------------------------------------------------ B3: email settings
+
+
+def test_email_is_disabled_without_an_smtp_host() -> None:
+    settings = make_settings(VALID)
+    assert settings.smtp_host is None
+    assert settings.smtp_security == "starttls" and settings.smtp_port == 587
+
+
+def test_mailpit_settings_are_accepted() -> None:
+    settings = make_settings(
+        VALID,
+        smtp_host="127.0.0.1",
+        smtp_port=56434,
+        smtp_security="none",
+        mail_from="no-reply@pebble.example.com",
+        web_base_url="http://localhost:5173",
+    )
+    assert (settings.smtp_host, settings.smtp_port) == ("127.0.0.1", 56434)
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        # An SMTP host needs both the sender and the Web origin for links.
+        {
+            "smtp_host": "127.0.0.1",
+            "smtp_security": "none",
+            "web_base_url": "http://localhost:5173",
+        },
+        {
+            "smtp_host": "127.0.0.1",
+            "smtp_security": "none",
+            "mail_from": "no-reply@pebble.example.com",
+        },
+        # No TLS only for loopback.
+        {
+            "smtp_host": "smtp.example.com",
+            "smtp_security": "none",
+            "mail_from": "no-reply@pebble.example.com",
+            "web_base_url": "https://app.example.com",
+        },
+        {"smtp_host": "smtp.example.com\r\nRCPT TO:x"},
+        {"smtp_security": "plaintext"},
+        {"mail_from": "Pebble <no-reply@pebble.example.com>"},
+        {"mail_from": " no-reply@pebble.example.com"},
+        # Links are built from an exact origin: no path, query, fragment or plain http.
+        {"web_base_url": "https://app.example.com/path"},
+        {"web_base_url": "https://app.example.com/?x=1"},
+        {"web_base_url": "http://app.example.com"},
+        {"web_base_url": "https://*.example.com"},
+    ],
+)
+def test_invalid_email_settings_are_refused(overrides: dict[str, object]) -> None:
+    with pytest.raises(ValidationError):
+        make_settings(VALID, **overrides)
+
+
+def test_maintenance_runs_by_default_but_not_in_test_settings() -> None:
+    assert Settings.model_fields["maintenance_enabled"].default is True
+    assert make_settings(VALID).maintenance_enabled is False
+
+
+# ---------------------------------------------------------------- D3: background worker
+
+
+def test_the_worker_setting_is_read_from_the_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("PEBBLE_DATABASE_URL", VALID)
+    assert load_settings().auth_worker_enabled is True
+    monkeypatch.setenv("PEBBLE_AUTH_WORKER_ENABLED", "false")
+    with pytest.raises(ValidationError, match="auth_worker_enabled"):
+        load_settings()  # production by default: refused
+    monkeypatch.setenv("PEBBLE_ENVIRONMENT", "test")
+    settings = load_settings()
+    assert (settings.environment, settings.auth_worker_enabled) == ("test", False)
+
+
+def test_an_unknown_environment_is_refused() -> None:
+    with pytest.raises(ValidationError):
+        make_settings(VALID, environment="staging")

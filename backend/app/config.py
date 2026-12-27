@@ -27,6 +27,25 @@ Browser origins (O8, O9): ``PEBBLE_WEB_ORIGINS`` is a comma-separated list of ex
 cookie: CORS with credentials, Web sign-in and every unsafe cookie request require one of
 them exactly. It is empty by default, so no browser origin is trusted until one is
 configured. ``https`` is required except for loopback development hosts.
+
+Email (T3 B3, O5): the outbox dispatcher runs only when ``PEBBLE_SMTP_HOST`` is set. It then
+needs ``PEBBLE_MAIL_FROM`` (a plain address) and ``PEBBLE_WEB_BASE_URL`` (the Web app's
+exact origin, used to build links; the token goes in the URL fragment). ``PEBBLE_SMTP_PORT``
+defaults to 587 and ``PEBBLE_SMTP_SECURITY`` to ``starttls``; ``tls`` (implicit TLS) is also
+accepted, and ``none`` only for a loopback host (Mailpit locally: ``127.0.0.1``, port
+56434). SMTP authentication and the production provider are T6 decisions and are not
+configurable yet. ``PEBBLE_MAINTENANCE_ENABLED`` (default true) runs the maintenance pass
+(unverified-account purge after seven days, expired rows) every
+``PEBBLE_MAINTENANCE_INTERVAL_SECONDS``. Dispatch and maintenance run inside the background
+worker, on its own one-connection pool, never the request pool.
+
+Background worker (T3 B3, D3): ``PEBBLE_AUTH_WORKER_ENABLED`` (default true) runs the
+worker that processes stored registration, verification resend and password reset
+requests (``app.auth.intake``), with or without SMTP, and hosts the dispatcher and the
+maintenance pass when they are enabled. Without it an accepted request is
+never processed, so it may be false only when ``PEBBLE_ENVIRONMENT`` is ``test`` (tests
+drive each pass themselves); any other environment refuses to start. ``PEBBLE_ENVIRONMENT``
+defaults to ``production`` (fail closed) and has no other effect.
 """
 
 from __future__ import annotations
@@ -34,13 +53,15 @@ from __future__ import annotations
 import base64
 import binascii
 import re
-from typing import Annotated, Self
+from typing import Annotated, Literal, Self
 from urllib.parse import urlsplit
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 from sqlalchemy import make_url
 from sqlalchemy.exc import ArgumentError
+
+from app.auth.emails import InvalidEmailError, canonical_email
 
 RUNTIME_ROLE = "pebble_backend"
 RUNTIME_DRIVER = "postgresql+psycopg"
@@ -63,6 +84,11 @@ _URLSAFE_BASE64 = re.compile(r"^[A-Za-z0-9_-]+={0,2}$")
 KEY_FIELDS = ("rate_limit_hmac_key", "email_token_key", "csrf_key")
 # O3: Have I Been Pwned Pwned Passwords range API (k-anonymity).
 DEFAULT_HIBP_BASE_URL = "https://api.pwnedpasswords.com"
+# O5: SMTP submission defaults; "none" (no TLS) is accepted only for loopback hosts.
+DEFAULT_SMTP_PORT = 587
+DEFAULT_SMTP_TIMEOUT_SECONDS = 10.0
+SMTP_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+SmtpSecurity = Literal["starttls", "tls", "none"]
 
 
 def decode_key(value: SecretStr) -> bytes:
@@ -98,6 +124,23 @@ class Settings(BaseSettings):
 
     # O8/O9: exact browser origins (comma-separated in the environment); none by default.
     web_origins: Annotated[tuple[str, ...], NoDecode] = ()
+
+    # O5: email delivery through the outbox dispatcher (disabled without an SMTP host).
+    smtp_host: str | None = None
+    smtp_port: int = Field(default=DEFAULT_SMTP_PORT, ge=1, le=65535)
+    smtp_security: SmtpSecurity = "starttls"
+    smtp_timeout_seconds: float = Field(default=DEFAULT_SMTP_TIMEOUT_SECONDS, gt=0, le=60)
+    mail_from: str | None = None
+    web_base_url: str | None = None
+    email_poll_interval_seconds: float = Field(default=2.0, gt=0, le=300)
+
+    # D3: the environment only decides whether the worker may be disabled (fail closed).
+    environment: Literal["production", "development", "test"] = "production"
+    auth_worker_enabled: bool = True
+
+    # O20: maintenance pass (unverified-account purge and expired rows).
+    maintenance_enabled: bool = True
+    maintenance_interval_seconds: float = Field(default=600.0, ge=1, le=86400)
 
     @field_validator("web_origins", mode="before")
     @classmethod
@@ -140,6 +183,49 @@ class Settings(BaseSettings):
         if _https_url_or_none(value) is None:
             raise ValueError("hibp_base_url must be an https:// URL without credentials")
         return value.rstrip("/")
+
+    @field_validator("smtp_host")
+    @classmethod
+    def _plain_host(cls, value: str | None) -> str | None:
+        if value is not None and not re.fullmatch(r"[A-Za-z0-9.:-]{1,253}", value):
+            raise ValueError("smtp_host must be a host name or IP address")
+        return value
+
+    @field_validator("mail_from")
+    @classmethod
+    def _plain_address(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        try:
+            return canonical_email(value)
+        except InvalidEmailError:
+            raise ValueError("mail_from must be a plain email address") from None
+
+    @field_validator("web_base_url")
+    @classmethod
+    def _base_url_is_an_origin(cls, value: str | None) -> str | None:
+        if value is not None and exact_origin(value) is None:
+            raise ValueError("web_base_url must be an exact origin such as https://app.example.com")
+        return value
+
+    @model_validator(mode="after")
+    def _email_settings_are_complete(self) -> Self:
+        if self.smtp_host is None:
+            return self
+        if self.mail_from is None or self.web_base_url is None:
+            raise ValueError("smtp_host needs mail_from and web_base_url")
+        if self.smtp_security == "none" and self.smtp_host not in SMTP_LOOPBACK_HOSTS:
+            raise ValueError("smtp_security none is allowed only for a loopback smtp_host")
+        return self
+
+    @model_validator(mode="after")
+    def _worker_runs_outside_tests(self) -> Self:
+        if not self.auth_worker_enabled and self.environment != "test":
+            raise ValueError(
+                "auth_worker_enabled may be false only in the test environment: accepted"
+                " registration, resend and reset requests are processed only by the worker"
+            )
+        return self
 
     @model_validator(mode="after")
     def _keys_are_independent(self) -> Self:

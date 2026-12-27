@@ -15,12 +15,34 @@
 * ``POST /v1/auth/sessions/revoke-others``: revokes every other session of the account and
   keeps the current one.
 
-Every response is ``Cache-Control: no-store``. Registration, verification, reset and
-password change arrive in B3.
+T3 B3 (registration and email lifecycle; ``app.auth.registration``, ``password_reset``,
+``password_change``):
+
+* ``POST /v1/auth/registrations``: an email address only; ``202``, the same body for new and
+  existing addresses; never signs in.
+* ``POST /v1/auth/email-verifications/check``: whether a verification token can be used;
+  ``204`` with no body (never the address); consumes nothing.
+* ``POST /v1/auth/email-verifications``: consumes a verification token and creates the
+  account's password; ``204``; one generic ``400 invalid-token`` for every unusable token;
+  never signs in.
+* ``POST /v1/auth/email-verifications/resend``: ``202`` always.
+* ``POST /v1/auth/password-resets``: ``202`` always.
+* ``POST /v1/auth/password-resets/complete``: ``204``; revokes every session; never signs in.
+* ``PUT /v1/auth/password``: signed in (cookie with Origin and CSRF token, or bearer);
+  ``204``; revokes every other session and keeps the current one.
+
+The six public routes are unauthenticated, so they never use ``CurrentSession`` and apply
+the browser rules themselves through ``PublicRequest`` (``check_public_request``), before the
+body is read. None of them uses ``DbSession``: they run short transactions on the engine, so
+no pooled connection is held while HIBP or Argon2 runs. Neither does ``PUT /password``, for
+the same reason (``app.auth.password_change``).
+
+Every response is ``Cache-Control: no-store``.
 """
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 from typing import Annotated, Any, Final, Literal
 from uuid import UUID
@@ -29,23 +51,37 @@ from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from sqlalchemy import Engine, text
 
+from app.auth import events
 from app.auth.crypto import csrf_token, is_well_formed_token, token_digest
 from app.auth.dependencies import CurrentSession
-from app.auth.runtime import AuthRuntime, auth_runtime
+from app.auth.intake import accept_email_request
+from app.auth.password_change import change_password
+from app.auth.password_reset import complete_password_reset
+from app.auth.registration import (
+    accept_registration,
+    check_verification_link,
+    create_password,
+)
+from app.auth.runtime import AuthRuntime, auth_runtime, presented_credential
 from app.auth.sessions import LIFETIMES, lock_account, revoke_account_sessions, revoke_session
 from app.auth.sign_in import SignInResult, sign_in
 from app.auth.transport import (
     SESSION_COOKIE,
     ClientType,
+    CredentialCheck,
     ambiguous_credentials,
     check_browser_origin,
+    check_public_request,
     clear_session_cookie,
     client_ip,
     has_browser_markers,
     set_session_cookie,
+    unauthenticated,
     wrong_transport,
 )
-from app.db.session import DatabaseNotReadyError, DbSession, auth_state
+from app.db.session import DatabaseNotReadyError, DbSession, after_commit, auth_state
+
+logger = logging.getLogger("pebble.auth")
 
 router = APIRouter(prefix="/v1/auth", tags=["auth"])
 
@@ -60,6 +96,7 @@ UNSAFE_SECURITY: Final[dict[str, Any]] = {
 # Generous bounds on raw input; the password policy maximum is applied after NFC.
 MAX_EMAIL_INPUT: Final = 1024
 MAX_PASSWORD_INPUT: Final = 1024
+MAX_TOKEN_INPUT: Final = 256
 
 
 class SignInRequest(BaseModel):
@@ -101,7 +138,57 @@ class CurrentSessionResponse(BaseModel):
     csrf_token: str | None = Field(description="Present for Web (cookie) sessions only.")
 
 
+class EmailRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: str = Field(min_length=1, max_length=MAX_EMAIL_INPUT)
+
+
+class TokenRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    token: SecretStr = Field(min_length=1, max_length=MAX_TOKEN_INPUT)
+
+
+class PasswordCreation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    token: SecretStr = Field(min_length=1, max_length=MAX_TOKEN_INPUT)
+    password: SecretStr = Field(min_length=1, max_length=MAX_PASSWORD_INPUT)
+
+
+class PasswordResetCompletion(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    token: SecretStr = Field(min_length=1, max_length=MAX_TOKEN_INPUT)
+    password: SecretStr = Field(min_length=1, max_length=MAX_PASSWORD_INPUT)
+
+
+class PasswordChangeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    current_password: SecretStr = Field(min_length=1, max_length=MAX_PASSWORD_INPUT)
+    new_password: SecretStr = Field(min_length=1, max_length=MAX_PASSWORD_INPUT)
+
+
+class Accepted(BaseModel):
+    """The one body of every ``202``: it never says whether an account exists."""
+
+    status: Literal["accepted"]
+    detail: str
+
+
 Runtime = Annotated[AuthRuntime, Depends(auth_runtime)]
+
+
+def require_public_request(request: Request, runtime: Runtime) -> None:
+    """Browser rules for the unauthenticated routes (they never use ``CurrentSession``)."""
+    refused = check_public_request(request, runtime.web_origins)
+    if refused is not None:
+        raise refused
+
+
+PublicRequest = Annotated[None, Depends(require_public_request)]
 
 
 def _engine(request: Request) -> Engine:
@@ -235,7 +322,14 @@ def current_session(
 def sign_out(request: Request, session: DbSession) -> Response:
     state = auth_state(session)
     if state.session is not None:
-        revoke_session(session.connection(), state.session.session_id, "sign_out")
+        account_id = state.session.account_id
+        if revoke_session(session.connection(), state.session.session_id, "sign_out"):
+            after_commit(
+                session,
+                lambda: events.emit(
+                    "auth.session.revoked", account_id=account_id, reason="sign_out"
+                ),
+            )
     elif state.problem is not None and state.problem.status != 401:
         # A refused Origin, CSRF token or transport is never treated as "already signed out".
         raise state.problem
@@ -255,7 +349,172 @@ def sign_out(request: Request, session: DbSession) -> Response:
 def revoke_other_sessions(session: DbSession, current: CurrentSession) -> Response:
     connection = session.connection()
     lock_account(connection, current.account_id)
-    revoke_account_sessions(
+    revoked = revoke_account_sessions(
         connection, current.account_id, "other_sessions_revoked", keep=current.session_id
+    )
+    if revoked:
+        account_id = current.account_id
+        after_commit(
+            session,
+            lambda: events.emit(
+                "auth.session.revoked", account_id=account_id, reason="other_sessions_revoked"
+            ),
+        )
+    return Response(status_code=204, headers=NO_STORE)
+
+
+# ----------------------------------------------------------------- B3 public routes
+
+
+def _accepted(response: Response, detail: str) -> Accepted:
+    response.headers.update(NO_STORE)
+    return Accepted(status="accepted", detail=detail)
+
+
+@router.post(
+    "/registrations",
+    status_code=202,
+    response_model=Accepted,
+    openapi_extra=PUBLIC,
+    summary="Register (the same 202 for new and existing addresses)",
+)
+def create_registration(
+    request: Request,
+    response: Response,
+    _public: PublicRequest,
+    body: EmailRequest,
+    runtime: Runtime,
+) -> Accepted:
+    # Stores the request durably (no account is read) and commits before answering; the
+    # background worker does the account-dependent work (app.auth.intake).
+    accept_registration(_engine(request), runtime, email=body.email, ip=client_ip(request))
+    return _accepted(response, "Check your inbox to continue.")
+
+
+@router.post(
+    "/email-verifications/check",
+    status_code=204,
+    response_class=Response,
+    openapi_extra=PUBLIC,
+    summary="Check that an emailed verification token can be used (consumes nothing)",
+)
+def check_email_verification(
+    request: Request, _public: PublicRequest, body: TokenRequest, runtime: Runtime
+) -> Response:
+    check_verification_link(
+        _engine(request), runtime, token=body.token.get_secret_value(), ip=client_ip(request)
+    )
+    return Response(status_code=204, headers=NO_STORE)
+
+
+@router.post(
+    "/email-verifications",
+    status_code=204,
+    response_class=Response,
+    openapi_extra=PUBLIC,
+    summary="Verify an email address and create the password with the emailed token",
+)
+def create_email_verification(
+    request: Request, _public: PublicRequest, body: PasswordCreation, runtime: Runtime
+) -> Response:
+    create_password(
+        _engine(request),
+        runtime,
+        token=body.token.get_secret_value(),
+        password=body.password.get_secret_value(),
+        ip=client_ip(request),
+    )
+    return Response(status_code=204, headers=NO_STORE)
+
+
+@router.post(
+    "/email-verifications/resend",
+    status_code=202,
+    response_model=Accepted,
+    openapi_extra=PUBLIC,
+    summary="Send a new verification email (the same 202 in every case)",
+)
+def resend_email_verification(
+    request: Request,
+    response: Response,
+    _public: PublicRequest,
+    body: EmailRequest,
+    runtime: Runtime,
+) -> Accepted:
+    accept_email_request(
+        _engine(request), runtime, "verification_resend", email=body.email, ip=client_ip(request)
+    )
+    return _accepted(response, "If the address needs verifying, a new link is on its way.")
+
+
+@router.post(
+    "/password-resets",
+    status_code=202,
+    response_model=Accepted,
+    openapi_extra=PUBLIC,
+    summary="Request a password reset email (the same 202 in every case)",
+)
+def create_password_reset(
+    request: Request,
+    response: Response,
+    _public: PublicRequest,
+    body: EmailRequest,
+    runtime: Runtime,
+) -> Accepted:
+    accept_email_request(
+        _engine(request), runtime, "password_reset", email=body.email, ip=client_ip(request)
+    )
+    return _accepted(response, "If the address has an account, a reset link is on its way.")
+
+
+@router.post(
+    "/password-resets/complete",
+    status_code=204,
+    response_class=Response,
+    openapi_extra=PUBLIC,
+    summary="Choose a new password with the emailed reset token (signs out everywhere)",
+)
+def complete_password_reset_route(
+    request: Request, _public: PublicRequest, body: PasswordResetCompletion, runtime: Runtime
+) -> Response:
+    complete_password_reset(
+        _engine(request),
+        runtime,
+        token=body.token.get_secret_value(),
+        password=body.password.get_secret_value(),
+        ip=client_ip(request),
+    )
+    return Response(status_code=204, headers=NO_STORE)
+
+
+# ---------------------------------------------------------------- password change
+
+
+@router.put(
+    "/password",
+    status_code=204,
+    response_class=Response,
+    openapi_extra=UNSAFE_SECURITY,
+    summary="Change the password (signs out every other session)",
+)
+def change_password_route(
+    request: Request,
+    check: Annotated[CredentialCheck, Depends(presented_credential)],
+    body: PasswordChangeRequest,
+    runtime: Runtime,
+) -> Response:
+    # The CurrentSession rules (transport, Origin, CSRF, lookup) without the request
+    # transaction, which would hold a pooled connection during Argon2.
+    if check.problem is not None:
+        raise check.problem
+    if check.credential is None:
+        raise unauthenticated()
+    change_password(
+        _engine(request),
+        runtime,
+        check.credential,
+        current_password=body.current_password.get_secret_value(),
+        new_password=body.new_password.get_secret_value(),
+        ip=client_ip(request),
     )
     return Response(status_code=204, headers=NO_STORE)

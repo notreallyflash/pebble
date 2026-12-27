@@ -5,7 +5,7 @@ Initial screen list. IDs are planning references, not implementation identifiers
 | ID | Screen | Primary purpose | Android | Web | Flow |
 |---|---|---|:---:|:---:|---|
 | P01 | Welcome / onboarding | Explain product and spaces | ✅ | ✅ | |
-| P02 | Registration | Create account | ✅ | ✅ | |
+| P02 | Registration | Create account: enter an email address, open the emailed link, then choose a password (the link opens the Web page until App Links exist) | ✅ | ✅ | |
 | P03 | Login / recovery | Access account | ✅ | ✅ | |
 | P04 | Space selection | Choose active financial context | ✅ | ✅ | F1 |
 | P05 | Home dashboard | Overview for the active personal space | ✅ | ✅ | F1 |

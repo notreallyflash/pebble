@@ -595,7 +595,7 @@ def test_db_test_runs_the_database_then_the_integration_suite(
 ) -> None:
     log, captured = _capture_test_run(monkeypatch)
     dbctl.cmd_test(argparse.Namespace(pytest_args=["-k", "guard"]))
-    assert log == ["secrets", "running:postgres,pgbouncer", "restart", "pytest"]
+    assert log == ["secrets", "running:postgres,pgbouncer,mailpit", "restart", "pytest"]
     # Exactly one pytest run, containing each suite exactly once.
     assert len(captured["calls"]) == 1  # type: ignore[arg-type]
     assert captured["paths"] == ["tests/database", "tests/integration"]

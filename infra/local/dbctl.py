@@ -702,7 +702,7 @@ def cmd_test(args: argparse.Namespace) -> None:
     child process environment; the application reads the runtime URL as its own setting.
     """
     ensure_secrets()
-    require_running("postgres", "pgbouncer")
+    require_running("postgres", "pgbouncer", "mailpit")  # B3 delivers to Mailpit
     restarted_at = restart_pooler()
     runtime = runtime_url()
     env = {

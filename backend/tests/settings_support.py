@@ -24,11 +24,17 @@ TEST_KEY_ENV: Final[dict[str, str]] = {
 
 
 def make_settings(database_url: str, **overrides: Any) -> Settings:
-    """Settings for tests: the given runtime URL, the test keys, no breached-password calls."""
+    """Settings for tests: the given runtime URL, the test keys, no breached-password calls
+    and no background worker (tests drive stored requests, dispatch and maintenance
+    themselves; only the test environment may disable the worker)."""
     values: dict[str, Any] = {
         "database_url": SecretStr(database_url),
         **{name: SecretStr(value) for name, value in TEST_KEYS.items()},
         "hibp_enabled": False,
+        # No background threads unless a test asks for them.
+        "environment": "test",
+        "auth_worker_enabled": False,
+        "maintenance_enabled": False,
     }
     values.update(overrides)
     return Settings(**values)

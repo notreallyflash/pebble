@@ -120,8 +120,9 @@ def test_runtime_role_holds_only_the_expected_grants(owner_engine: Engine) -> No
             .scalars()
             .all()
         )
-    # T3 (revision 9dc99c11277d): the six app_auth tables and exactly the columns the runtime
-    # may UPDATE. Table-level privileges themselves are pinned in test_auth_schema.py.
+    # T3 (revisions 9dc99c11277d, 3d86e34029a5 and 7c1f0b9a52de): the seven app_auth tables and
+    # exactly the columns the runtime may UPDATE. Table-level privileges themselves are pinned in
+    # test_auth_schema.py.
     auth_update_columns = {
         "accounts": ("status", "email_verified_at", "updated_at"),
         "password_credentials": ("password_hash", "version", "changed_at"),
@@ -136,6 +137,7 @@ def test_runtime_role_holds_only_the_expected_grants(owner_engine: Engine) -> No
             "last_error_class",
             "sent_at",
         ),
+        "auth_requests": ("attempts", "next_attempt_at", "last_error_class"),
     }
     assert sorted(granted) == sorted(
         [

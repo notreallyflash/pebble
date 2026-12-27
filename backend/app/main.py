@@ -9,9 +9,13 @@ database happens in the lifespan, at server startup:
 2. the runtime engine is created (``app.db.engine``);
 3. the §5.1 role guard runs (``app.db.role_guard``); any failure refuses startup;
 4. the request session factory and the authentication runtime (keys, exact browser origins,
-   password hasher; ``app.auth.runtime``) are published on ``app.state``.
+   password hasher, breached-password checker; ``app.auth.runtime``) are published on
+   ``app.state``;
+5. the background worker (``app.auth.worker``: email dispatch when SMTP is configured, the
+   maintenance pass when enabled) starts on its own one-connection engine.
 
-On shutdown the engine is disposed, closing every pooled connection.
+On shutdown the worker is stopped first, then the engine is disposed, closing every pooled
+connection.
 
 Every error response is problem details (``app.errors``). The OpenAPI document declares that
 as each operation's ``default`` response with the ``application/problem+json`` media type, and
@@ -38,6 +42,7 @@ from app.api import auth, health
 from app.auth.cors import ExactOriginCORSMiddleware
 from app.auth.runtime import AuthRuntime
 from app.auth.transport import CSRF_HEADER, SESSION_COOKIE
+from app.auth.worker import BackgroundWorker, build_worker
 from app.config import Settings, load_settings
 from app.db.engine import engine_from_settings
 from app.db.role_guard import check_runtime_role
@@ -128,17 +133,32 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         assert_sync_database_endpoints(app)
         active = settings if settings is not None else load_settings()
         engine = engine_from_settings(active)
+        runtime: AuthRuntime | None = None
+        worker: BackgroundWorker | None = None
         try:
             await run_in_threadpool(check_runtime_role, engine)
             app.state.engine = engine
             app.state.session_factory = create_session_factory(engine)
-            app.state.auth = AuthRuntime.from_settings(active)
+            runtime = AuthRuntime.from_settings(active)
+            app.state.auth = runtime
+            worker = build_worker(active, runtime.email_token_key)
+            if worker is not None:
+                worker.start()
             yield
         finally:
-            app.state.auth = None
-            app.state.session_factory = None
-            app.state.engine = None
-            await run_in_threadpool(engine.dispose)
+            # Each resource is released even if releasing an earlier one fails.
+            try:
+                if worker is not None:
+                    await run_in_threadpool(worker.stop)
+            finally:
+                try:
+                    if runtime is not None:
+                        runtime.close()
+                finally:
+                    app.state.auth = None
+                    app.state.session_factory = None
+                    app.state.engine = None
+                    await run_in_threadpool(engine.dispose)
 
     app = FastAPI(
         title=API_TITLE,

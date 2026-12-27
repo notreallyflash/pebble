@@ -118,6 +118,34 @@ def check_browser_origin(request: Request, allowed_origins: tuple[str, ...]) -> 
     return None
 
 
+def check_public_request(request: Request, allowed_origins: tuple[str, ...]) -> Problem | None:
+    """Transport rules for the unauthenticated routes (registration, verification, resend,
+    password reset request and completion). They run without ``CurrentSession``, so they
+    apply these rules themselves; no credential is ever read, looked up or adopted.
+
+    * A session cookie together with an ``Authorization`` header: ``400`` (ambiguous).
+    * Any ``Authorization`` header: ``400`` (wrong transport). These routes authenticate
+      nobody, so a client must not send a credential they would silently ignore; the
+      Android app sends none here.
+    * A browser request (any ``Origin`` or ``Sec-Fetch-*`` header), or any request carrying
+      the session cookie (only browsers hold it), must pass ``check_browser_origin``:
+      exactly one allowed ``Origin`` (missing, ``null``, malformed or unknown is refused) and
+      no ``Sec-Fetch-Site`` other than ``same-origin`` or ``same-site``: ``403``. Presenting
+      a cookie, valid or not, never relaxes this.
+    * A request without browser markers, cookie or ``Authorization`` (the Android app)
+      passes. No CSRF token applies: there is no session.
+    """
+    has_cookie = SESSION_COOKIE in request.cookies
+    has_authorization = "authorization" in request.headers
+    if has_cookie and has_authorization:
+        return ambiguous_credentials()
+    if has_authorization:
+        return wrong_transport()
+    if has_cookie or has_browser_markers(request):
+        return check_browser_origin(request, allowed_origins)
+    return None
+
+
 def _bearer_token(request: Request) -> str | Problem | None:
     values = request.headers.getlist("authorization")
     if not values:
