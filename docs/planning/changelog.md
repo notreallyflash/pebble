@@ -289,3 +289,44 @@ Transition phase T1 was implemented on `m4/preparation`. Awaiting a green GitHub
 - B1 review correction: email addresses are no longer trimmed; surrounding whitespace and control or format characters are refused, NFC is the only transformation, and case, dots and plus-tags are kept as submitted.
 - B1 accepted: committed as `6091fe8` on `t3/auth-foundation`; draft PR #11 (stays draft until B4); GitHub CI run 48280171689 green.
 - B2 (sessions, identity and transport), reviewed and committed on `t3/auth-foundation` (draft PR #11): Web and Android sign-in routes, current session (`GET /v1/auth/session`), sign-out (`DELETE /v1/auth/session`) and revoking other sessions (`POST /v1/auth/sessions/revoke-others`), the approved preflight paths, restored in the B2 review without aliases; cookie and bearer separation; Origin, Sec-Fetch-Site and CSRF checks; exact-origin CORS (`PEBBLE_WEB_ORIGINS`); in-transaction session lookup and identity binding replacing the T2 placeholder; sliding idle expiry and the 10-session cap; the three-transaction sign-in with the final re-check under the account lock. A concurrency test found and the fix removed a snapshot defect in that re-check (see the transition record). The documented local server command now disables proxy headers. An independent review found no blocker; its four findings (refresh lock order, cap overwriting a concurrent sign-out, IPv6 rate-limit subjects per /64, the orphaned previous Web session) are fixed with tests shown to fail without the fixes.
+- B2 accepted: committed as `bd2ff29`; GitHub CI run 48291330738 green.
+- B3 (registration, verification, password lifecycle and email outbox), implemented on `t3/auth-foundation`, awaiting review; its durable-intake revision is not yet applied, so the database tests that depend on it have not run: see [T3 status](../architecture/architecture-transition-2026-12-08.md#t3-status-2026-12-09).
+  - Routes `POST /v1/auth/registrations`, `/email-verifications`, `/email-verifications/resend`, `/password-resets`, `/password-resets/complete` and `PUT /v1/auth/password`; public routes refuse any `Authorization` header.
+  - Single-use email tokens with superseding; reset completion and password change under the account lock, with no connection held during hashing.
+  - Transactional email outbox with a dispatcher in the background worker (leases, `SKIP LOCKED`, backoff, refusals, at-least-once), SMTP delivery tested end to end with Mailpit; the bounded maintenance pass (O20); security events (O17).
+  - Durable intake (decisions D1 to D4, 2026-12-09): registration, verification resend and reset request store the request in `app_auth.auth_requests` and answer `202` only after the commit (`500` if it fails), with no account lookup; the background worker does the account work in one transaction that also completes the request, retries under guarded leases, and gives up after 10 attempts. Requests are deleted when processed, given up or 24 hours old, each failure recorded by an `auth.request.failed` event; the runtime cannot update a stored address or hash. The worker runs by default, also without SMTP; only the test environment may disable it.
+  - Timing measured with production Argon2id: the existing-address registration and known-address reset paths were distinguishable at service level. Timing over HTTP with durable intake is not yet measured. (Historical: an interim mitigation with FastAPI background tasks was replaced before acceptance because an accepted request could be lost.)
+  - Fixed during B3: maintenance batches and the outbox claim could exceed their batch size (a plan re-running a `LIMIT … SKIP LOCKED` subquery); each batch is now chosen once in a `MATERIALIZED` CTE.
+  - New revision `3d86e34029a5` (`app_auth.auth_requests`, written and not yet applied); settings `PEBBLE_AUTH_WORKER_ENABLED` and `PEBBLE_ENVIRONMENT`. `db:test` also requires Mailpit. No new dependency, no hosted resource.
+
+## 2026-12-10 — T3 B3: migration applied locally, local acceptance run, documentation reconciled
+
+B3 remains uncommitted on `t3/auth-foundation` and awaits review; draft PR #11 still ends at B2 (`bd2ff29`). Full record: [B3 verification state](../architecture/architecture-transition-2026-12-08.md#b3-verification-state-2026-12-10).
+
+- **Migration:** revision `3d86e34029a5` (parent `9dc99c11277d`) applied to `pebble-local` with `npm run db:migrate`. Not yet run in CI; no hosted database exists.
+- **Acceptance groups:** A–E passed (254 tests). F then failed one of its 16 tests, because the Mailpit test needs the background worker that the shared test settings turn off. After that test was corrected, F–H passed (36). The total, 290, is not one run: A–E were not rerun after the correction, and no group has been rerun since the latest change to the integration suite's redaction hooks ([sequence](../architecture/architecture-transition-2026-12-08.md#b3-acceptance-sequence)).
+- **Not yet run:** response-time parity over HTTP, and the full `npm run db:test` run (an earlier stall is undiagnosed). The database suite's failure output is not redacted yet ([handling test output](../../tests/README.md#handling-test-output)).
+- **Documentation corrected:** stale T2 and T3 statuses; "not yet applied" and "planned" statements about B3; values still marked open although decided on 2026-12-09; the seventh `app_auth` table in the database design; `pebble_backend`'s `USAGE` on `public` (present since T1, omitted from §5.1); and the profile, which registration creates from M4, not T3.
+
+## 2026-12-11 — T3 B3: generic refusal for unverified sign-ins
+
+- **Decision changed ([§6.1](../architecture/architecture-transition-2026-12-08.md#61-accounts-credentials-and-profiles)):** the correct password of an unverified account now gets the same generic `401 invalid-credentials` as every other refused sign-in, instead of `403 email-not-verified`. Registering an address and then signing in with the same password revealed whether the address already had an account.
+- Tests updated and added; not yet run. Like the rest of B3, uncommitted and awaiting review.
+
+## 2026-12-27 — T3 B3: verify the email first, then create the password
+
+- **Decision changed ([§6.1](../architecture/architecture-transition-2026-12-08.md#61-accounts-credentials-and-profiles)):** registration takes only an email address, and the account's first password is chosen through the emailed link. Before, someone could register another person's address with a password of their own, and the owner's click on the genuine link activated it (account pre-hijacking).
+- **API:** `POST /v1/auth/registrations` accepts only `email`; `POST /v1/auth/email-verifications` takes the token and the new password; new `POST /v1/auth/email-verifications/check` says whether a link can be used (`204` or the generic `400`), consumes nothing and never returns the address.
+- **Database:** new forward-only revision `7c1f0b9a52de` (parent `3d86e34029a5`) removes `password_hash` and its two checks from `app_auth.auth_requests`. **Not applied to any persistent database**; tested in private CI (next entry).
+- **Behaviour:** registering a pending address again sends a new link; a reset that creates the first password sends no "password changed" notice; new verification email text.
+- **O20 amended:** unverified accounts are still purged after seven days, but not while a verification link is live and unexpired.
+- **Tests:** the database and integration tests for this change ran in private CI only (next entry). Like the rest of B3, uncommitted and awaiting review.
+
+## 2026-12-27 — T3 B3: full suite passed in private CI
+
+The B3 code and tests, with the generic refusal for unverified sign-ins (2026-12-11) and email-only registration (above), ran in a private copy of the repository with the same `ci.yml`. Its databases are ephemeral: nothing was applied to `pebble-local`, and no hosted database exists. Full record: [B3 verification state](../architecture/architecture-transition-2026-12-08.md#b3-verification-state-2026-12-10).
+
+- **Before email-only registration** (run 52122887946): migrations from empty and stepwise to `3d86e34029a5`, and all 429 database and integration tests after each.
+- **With email-only registration** (run 52126299588): the same to `7c1f0b9a52de`, and all 471 tests after each, the timing tests over real HTTP included.
+- **Tests changed:** the comparison of refused sign-ins now compares Web with Web and Android with Android, and checks the CORS headers that differ between them. New `test_auth_migration_upgrade.py`: a waiting registration and a live verification link survive `7c1f0b9a52de`, and both registrations can be completed.
+- **Still open:** B3 is uncommitted and awaiting review; the full suite and timing tests have not been run locally; a finding on the sign-in rate limits; B4. T3 is not ready for deployment.
