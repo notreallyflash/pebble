@@ -1,6 +1,6 @@
 # Architecture transition — Neon, SQLAlchemy, Alembic and first-party authentication
 
-**Status:** Technology pivot **approved by the product owner on 2026-12-08**. **Revision 2 (2026-12-08):** corrected after an independent architecture review; records the product owner's T1 decisions (O13, O14, O18), the three-tier role model, schema separation, the RLS and function-security design, database timeouts, CI timing and Supabase retirement timing. **T1 accepted (2026-12-09):** merged into `main` through PR #9 (merge commit `95679b0`) after green GitHub CI runs 48144475803 (PR) and 48235793742 (`main`); see [T1 status](#t1-status-2026-12-08). **T2 accepted (2026-12-09):** merged into `main` through PR #10 (merge commit `f90c1d6`) after green GitHub CI runs 48261441703 (PR) and 48262952369 (`main`); decisions O10, O11 and the O21 waiver are recorded below; see [T2 status](#t2-status-2026-12-09). **T3 approved and in progress (2026-12-09):** the product owner decided O1–O9, O17 (events), O19, O20 and the T3 architecture decisions N1–N7 ([§10](#10-outstanding-technical-decisions)); batch B1 is implemented locally on `t3/auth-foundation` ([T3 status](#t3-status-2026-12-09)). No Neon, Render, Vercel or email resource exists. Domain rules are unchanged.
+**Status:** Technology pivot **approved by the product owner on 2026-12-08**. **Revision 2 (2026-12-08):** corrected after an independent architecture review; records the product owner's T1 decisions (O13, O14, O18), the three-tier role model, schema separation, the RLS and function-security design, database timeouts, CI timing and Supabase retirement timing. **T1 accepted (2026-12-09):** merged into `main` through PR #9 (merge commit `95679b0`) after green GitHub CI runs 48144475803 (PR) and 48235793742 (`main`); see [T1 status](#t1-status-2026-12-08). **T2 accepted (2026-12-09):** merged into `main` through PR #10 (merge commit `f90c1d6`) after green GitHub CI runs 48261441703 (PR) and 48262952369 (`main`); decisions O10, O11 and the O21 waiver are recorded below; see [T2 status](#t2-status-2026-12-09). **T3 approved and in progress (2026-12-09):** the product owner decided O1–O9, O17 (events), O19, O20 and the T3 architecture decisions N1–N7 ([§10](#10-outstanding-technical-decisions)); batches B1 (`6091fe8`) and B2 (`bd2ff29`) are accepted and committed on `t3/auth-foundation` (draft PR #11), and B3 is implemented locally, uncommitted and awaiting review; its durable-intake revision `3d86e34029a5` was applied to the local database on 2026-12-10. On 2026-12-27 the whole of B3, email-only registration included, passed the full suite and the timing tests in private CI, on ephemeral databases; it has not been run in full locally ([T3 status](#t3-status-2026-12-09), [B3 verification state](#b3-verification-state-2026-12-10)). No Neon, Render, Vercel or email resource exists. Domain rules are unchanged.
 
 Related documents: [system architecture](system-architecture.md), [technical decisions](technical-decisions.md) (D1–D15), [database design](database-design.md), [changelog](../planning/changelog.md#2026-12-08--architecture-pivot-approved).
 
@@ -151,7 +151,7 @@ pebble/
 | Runtime | `pebble_backend` | `LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS`; **zero direct or transitive role memberships** | The FastAPI request path over the **pooled** connection | Migrations, administration |
 
 - **`pebble_owner` privileges:** only what migrations need: `CONNECT` on the database, ownership of its three schemas (created by the bootstrap script with `AUTHORIZATION pebble_owner`), and nothing else at database level. Creating a trusted extension such as `citext` needs `CREATE` on the database, so **required extensions are created by the bootstrap script** (platform administrator) [Recommendation; Validate on Neon], and the baseline revision only asserts they exist. `pebble_owner` has no `CREATE` on the database unless a later change genuinely needs it, in which case the bootstrap is amended and reviewed.
-- **`pebble_backend` privileges:** `CONNECT`; `USAGE` on `app` and `app_auth` only (none on `pebble_migrations`); explicit per-object table and function grants made by migrations. It owns no objects and has **no `CREATE` on the database or any schema** (including `public`).
+- **`pebble_backend` privileges:** `CONNECT`; `USAGE` on `app` and `app_auth`, and on `public` only so that it can use the `citext` type installed there by the bootstrap (none on `pebble_migrations`); explicit per-object table and function grants made by migrations. It owns no objects and has **no `CREATE` on the database or any schema** (including `public`).
 - **Database-level privileges [Decision, adopted in T1 2026-12-08]:** the bootstrap runs `REVOKE ALL ON DATABASE … FROM PUBLIC`, which also removes PostgreSQL's default `PUBLIC` `TEMPORARY` (and `CONNECT`) grant, then grants only `CONNECT` to `pebble_owner` and `pebble_backend`. Neither role can create temporary tables. It is retained because no T1 component needs temporary tables (Alembic, psycopg and the test suite do not), because temporary tables are unsupported on the transaction-pooled path (§5.9), and because it removes an unaudited place for the runtime role to create objects. Tests check it two ways: `has_database_privilege` (`TEMPORARY` false for `PUBLIC` and both roles) and a real `CREATE TEMPORARY TABLE` by the runtime login, which fails with `42501`. A later migration that needs temporary tables must propose a reviewed bootstrap change for `pebble_owner` only.
 - **Runtime connection path [Decision, local, T1]:** `pebble_backend` may connect only through PgBouncer. Locally, `infra/db/pg_hba.conf` admits it only from PgBouncer's pinned container address and rejects it from every other address, including the published direct port (§7). The hosted equivalent on Neon, where the pooled and direct endpoints share the same roles, is [Validate] in [O21](#10-outstanding-technical-decisions).
 - **`NOINHERIT` is not a safeguard against `SET ROLE`.** A role can `SET ROLE` to any role it is a member of regardless of `NOINHERIT`, so the requirement is **no memberships at all**, verified rather than assumed.
@@ -179,7 +179,7 @@ The equivalent checks for `pebble_owner` (attributes, no memberships) run in the
 | Schema | Contents | RLS | `pebble_backend` |
 |---|---|---|---|
 | `app` | Profiles, spaces, memberships, invitations, audit log and financial tables | **Enabled on every table** (catalog test enforces it) | `USAGE`; per-table grants; functions by explicit `EXECUTE` |
-| `app_auth` | Accounts, credentials, sessions, verification and reset tokens, rate limits | **Not used**: reached only by the backend, through explicit, restricted grants; never reachable by clients | `USAGE`; narrow per-table, and where useful per-column, grants |
+| `app_auth` | Accounts, credentials, sessions, verification and reset tokens, rate limits, the email outbox, pending registration, resend and reset requests (B3) | **Not used**: reached only by the backend, through explicit, restricted grants; never reachable by clients | `USAGE`; narrow per-table, and where useful per-column, grants |
 | `pebble_migrations` | Alembic version table (`version_table_schema = "pebble_migrations"`) | Not applicable | **No access** |
 
 - **Default function and type privileges [Verified + Decision].** PostgreSQL grants `EXECUTE` on functions and procedures, and `USAGE` on data types (including domains), to `PUBLIC` by default. Per-schema default privileges are *added to* the global defaults and cannot revoke a globally granted privilege. The baseline therefore runs the **global** form, without `IN SCHEMA`, for both object kinds:
@@ -320,17 +320,18 @@ The equivalent checks for `pebble_owner` (attributes, no memberships) run in the
 
 ## 6. Authentication architecture
 
-**[Decision]** for the direction; values marked *open* are listed in [§10](#10-outstanding-technical-decisions). Items tagged **(T3 requirement)** were added by the architecture review and are binding requirements for T3 implementation.
+**[Decision]** for the direction. This section keeps the design as reviewed on 2026-12-08; the values it left open (O1–O9, O19, O20) were **decided on 2026-12-09** and are in [§10](#10-outstanding-technical-decisions), which prevails. Items tagged **(T3 requirement)** were added by the architecture review and are binding requirements for T3 implementation.
 
 ### 6.1 Accounts, credentials and profiles
 
-- Tables live in `app_auth` (accounts, credentials, sessions, tokens, rate limits); `profiles` lives in `app`.
-- Passwords hashed with **Argon2id** (recommended library: `argon2-cffi`); parameters *open* (O4); hashes upgraded on sign-in when parameters change [Recommendation].
+- Tables live in `app_auth` (accounts, credentials, sessions, tokens, rate limits, the email outbox and, from B3, pending registration, resend and reset requests); `profiles` lives in `app`.
+- Passwords hashed with **Argon2id** (recommended library: `argon2-cffi`); parameters in O4; hashes upgraded on sign-in when parameters change [Recommendation].
 - Email stored as `citext` with a **plain `UNIQUE` constraint**: accounts are hard-deleted on account deletion, so no partial "non-deleted" uniqueness is needed.
-- **Email verification is required before normal sign-in.** A sign-in with the correct password but an unverified email may say that verification is required (this reveals nothing beyond knowledge of the password); every other failure is generic.
+- **Email verification is required before normal sign-in.** Every refused sign-in, including one with the correct password of an unverified account, gets the same generic `401` (changed 2026-12-11; it was previously allowed to say that verification is required). A distinct answer would reveal whether the address already had an account. Only the security event records the difference.
+- **Email first, then the password (decided 2026-12-27):** registration takes only an email address and creates a *pending* account: unverified, without a credential. The first password is chosen through the emailed link, and token consumption, the credential and `email_verified_at` commit in one transaction. Before this, registration took a password and a click on the genuine link activated it, so someone could register another person's address with their own password and gain access when the owner clicked (account pre-hijacking). Checking a link (`204` or the generic `400`) consumes nothing and never returns the address.
 - **Profile separation:** `profiles.id` equals the account ID with **no foreign key** to `app_auth`, so the pseudonymous tombstone outlives the deleted account.
-- **Registration** creates the account and the profile in one transaction. The personal space is created by the idempotent bootstrap call after the user selects the currency (2026-12-07 decision, unchanged).
-- **Unverified-account squatting (T3 requirement):** completing a password reset through the emailed link proves control of the address, so it marks the email verified and replaces the password. Unverified accounts are purged after a window (*open*, O20).
+- **Registration** creates the account (pending until its password is created); from M4 it creates the profile in the same transaction (N1: T3 has no `app.profiles`). Since B3 that transaction is the background worker's ([T3 status](#t3-status-2026-12-09), durable intake). The personal space is created by the idempotent bootstrap call after the user selects the currency (2026-12-07 decision, unchanged).
+- **Unverified-account squatting (T3 requirement):** completing a password reset through the emailed link proves control of the address, so it marks the email verified and replaces the password (or creates the first one). Unverified accounts are purged after seven days unless a verification link is still live (O20).
 
 ### 6.2 Sessions
 
@@ -340,13 +341,13 @@ The equivalent checks for `pebble_owner` (attributes, no memberships) run in the
 - **Session fixation (T3 requirement):** a new token on every successful sign-in and on password reset; a client-supplied or pre-existing token is never adopted; the CSRF token rotates with the session.
 - **Transport binding (T3 requirement):** `web` sessions are accepted only from the cookie (with CSRF checks); `android` sessions only from the `Authorization: Bearer` header.
 - **Revocation:** sign-out revokes the current session; password reset and account deletion revoke **all** sessions in the same transaction.
-- Lifetimes, renewal and `last_seen` write frequency: *open* (O1).
+- Lifetimes, renewal and `last_seen` write frequency: O1.
 
 ### 6.3 Web cookies and CSRF
 
-- Cookie: `HttpOnly`, `Secure`, `SameSite` *open* (O8), `Path=/`, host-only with the `__Host-` prefix where the topology allows.
-- **CSRF protection is required:** `Origin` (and `Sec-Fetch-Site`) verification on every state-changing request, including **sign-in itself** (login CSRF), plus a per-session CSRF token in a request header [Recommendation; final mechanism *open*, O8].
-- **Cookie and domain topology is blocking for Web sign-in** (O9, [§8](#8-deployment-topology)).
+- Cookie: `HttpOnly`, `Secure`, `SameSite=Strict` (O8), `Path=/`, host-only on the API host with the `__Host-` prefix (O9).
+- **CSRF protection is required:** `Origin` (and `Sec-Fetch-Site`) verification on every state-changing request, including **sign-in itself** (login CSRF), plus a per-session CSRF token in a request header (O8).
+- **Cookie and domain topology: decided on 2026-12-09** (O9, [§8](#8-deployment-topology)); the domain itself is registered in T6.
 - The session token is never stored in `localStorage` or readable by JavaScript.
 
 ### 6.4 Android bearer tokens
@@ -356,15 +357,16 @@ The equivalent checks for `pebble_owner` (attributes, no memberships) run in the
 
 ### 6.5 Email verification and password reset tokens
 
-- Random high-entropy tokens sent as links; only SHA-256 hashes stored with purpose, account, expiry and `used_at`.
-- **Single use:** conditional update `WHERE used_at IS NULL AND expires_at > now()`; issuing a new token invalidates earlier unused tokens of the same purpose.
-- **Password reset revokes all sessions** and outstanding reset tokens in the same transaction. Lifetimes *open* (O6).
+- Random high-entropy tokens sent as links; only SHA-256 hashes stored with purpose, account, seed, expiry, `consumed_at` and `superseded_at`.
+- **Single use:** conditional update `WHERE consumed_at IS NULL AND superseded_at IS NULL AND expires_at > now()`; issuing a new token supersedes the live one of the same purpose.
+- **Password reset revokes all sessions** and outstanding reset tokens in the same transaction. Lifetimes: O6.
 - Invitation tokens stay separate, in `app.invitations`.
 
 ### 6.6 Enumeration resistance
 
 - Generic responses for sign-in failure, registration, verification resend and reset requests; an existing-email registration returns the same response as a new one, and the email explains the situation to the real owner.
 - **Timing parity (T3 requirement):** unknown emails hash a dummy password; **emails are queued in an outbox table and sent after the response**, so sending time cannot reveal whether an account exists. No message broker is introduced.
+- **As implemented in B3:** registration, verification resend and reset request go further: the route does no account lookup at all. It stores the request durably and answers `202` after the commit, and the background worker does the account-dependent work (see [T3 status](#t3-status-2026-12-09), durable intake).
 - The invitation endpoints' `403` for a mismatched or unverified email to an authenticated caller is unchanged ([access control](database-design.md#access-control)).
 
 ### 6.7 Rate limiting and abuse
@@ -372,17 +374,17 @@ The equivalent checks for `pebble_owner` (attributes, no memberships) run in the
 - Database-backed counters in `app_auth`, keyed by action and an **HMAC** of the subject (email, account, client IP), never raw values; expired rows purged. The HMAC key is a backend secret.
 - Applied at least to sign-in, registration, verification resend, reset request and reset submission.
 - **Argon2id cost as a denial-of-service lever (T3 requirement):** rate limits are checked **before** hashing, and concurrent hashing is bounded.
-- **Proxy coupling:** the client IP comes only from explicitly trusted proxy headers on Render. If the Vercel-rewrite topology (O9 option 2) is chosen, all Web requests arrive from Vercel's addresses and per-IP limits lose meaning; O7 and O9 must be decided together.
-- Thresholds and lockout versus delay: *open* (O7).
+- **Proxy coupling:** the client IP comes only from explicitly trusted proxy headers on Render. O9 was decided in favour of a custom domain with a separate API host, so Web requests reach Render directly rather than through a Vercel rewrite, which would have made per-IP limits meaningless. The proxy configuration on Render is validated in T6 (O7).
+- Thresholds: O7 (no lockout, no server-side delay).
 
 ### 6.8 Account deletion
 
-- Deletes the `app_auth` account and credentials, all sessions, all verification and reset tokens and the outbox rows addressed to the account; the profile becomes a tombstone ([database design, lifecycle](database-design.md#lifecycle-and-deletion)). Rate-limit rows hold only HMACs and expire.
+- Deletes the `app_auth` account and credentials, all sessions, all verification and reset tokens and the outbox rows addressed to the account; the profile becomes a tombstone ([database design, lifecycle](database-design.md#lifecycle-and-deletion)). Rate-limit rows hold only HMACs and expire. Pending requests in `app_auth.auth_requests` (B3) are keyed by address, not account, so deletion does not remove them: they are deleted when processed and expire after 24 hours (an expired request is never processed, and its row is deleted by the next maintenance pass); a pending reset or resend then finds no account and does nothing, and a pending registration completes as a new registration of that address. M4 decides whether deletion also removes pending requests for the address.
 - Personal-account deletion remains blocked while the user owns a family space with other active members (PRD section 13).
 
 ### 6.9 Out of scope for the MVP unless approved
 
-MFA, social sign-in, passkeys, email change, a session-listing UI, JWT access tokens. **"Change password while signed in" is not yet scoped** (*open*, O19); if included, it revokes the account's other sessions.
+MFA, social sign-in, passkeys, email change, a session-listing UI, JWT access tokens. "Change password while signed in" was brought into scope on 2026-12-09 (O19) and is implemented in B3; it revokes the account's other sessions.
 
 ## 7. Local development infrastructure
 
@@ -400,7 +402,7 @@ MFA, social sign-in, passkeys, email change, a session-listing UI, JWT access to
 - Bootstrap: the local administrator runs `infra/db/bootstrap-roles.sql` through psql inside the postgres container (socket, `peer` authentication). The file contains no passwords. Passwords are generated with Python's `secrets` module into the Git-ignored `infra/local/.secrets/`, which is restricted to the current user. They are reused across restarts and resets and set with psql's `\password`, so libpq computes the SCRAM-SHA-256 verifier client-side and nothing is hand-rolled. The stored `pebble_backend` verifier is copied byte for byte into PgBouncer's auth file, which lists only `pebble_backend` and is mounted read-only. PgBouncer uses `auth_type = scram-sha-256`, has no `auth_query` and no admin users, and its database entry has no forced `user=`.
 - **Host-based authentication:** PostgreSQL uses the repository's `infra/db/pg_hba.conf` (`-c hba_file=…`), not the file in the data volume. The `db` network has a fixed subnet `10.213.88.0/24`, with dynamic addresses limited to `10.213.88.128/25`, and PgBouncer is pinned to `10.213.88.10`. Observed on Docker Desktop: pooled connections reach PostgreSQL from PgBouncer's address, and connections through the published port arrive from the network gateway. The rules are: socket `peer`; `pebble_backend` to `pebble` only from `10.213.88.10/32` (SCRAM); `pebble_backend` from anywhere else `reject`; every other TCP login SCRAM; no replication. A unit test keeps `compose.yaml` and `pg_hba.conf` consistent; a database test shows `pebble_backend` refused on the direct port while `pebble_owner` connects.
 - PgBouncer runs in transaction mode with `default_pool_size = 2`, `max_db_connections = 2`, `server_round_robin = 0` (LIFO), `max_prepared_statements = 0`, `query_wait_timeout = 10` s, and an empty `server_reset_query` with `server_reset_query_always = 0`, so there is no `DISCARD ALL`. The small pool makes the isolation tests exercise real server-connection reuse.
-- The backend reads a runtime URL (PgBouncer, `pebble_backend`) and an owner URL (direct PostgreSQL, `pebble_owner`); settings refuse a runtime URL that does not authenticate as `pebble_backend`.
+- The application reads only a runtime URL (PgBouncer, `pebble_backend`; T2). Alembic alone reads the owner URL (direct PostgreSQL, `pebble_owner`). Settings refuse a runtime URL that does not authenticate as `pebble_backend`.
 - The local Supabase stack remains untouched until T4 and does not share ports with this stack.
 
 ## 8. Deployment topology
@@ -420,7 +422,7 @@ flowchart LR
 - **Backend:** one FastAPI service on Render with runtime credentials only. Migrations run as a separate release step with `pebble_owner`.
 - **Database:** Neon, same region as Render (*open*, O15).
 - **Environments:** local, staging, production; separate databases, credentials and email configuration. No production credentials in CI or on developer machines.
-- **Cookie and domain topology (O9, blocking for Web sign-in):** `vercel.app` and `onrender.com` are public suffixes, so default hostnames make the session cookie third-party. Options: (1) a custom domain with Web and API on subdomains of one registrable domain; (2) a Vercel rewrite of `/api/*` to Render (one origin; affects client-IP rate limiting, §6.7).
+- **Cookie and domain topology (O9, decided 2026-12-09: option 1; domain registered in T6):** `vercel.app` and `onrender.com` are public suffixes, so default hostnames make the session cookie third-party. The options were (1) a custom domain with Web and API on subdomains of one registrable domain, **chosen**; and (2) a Vercel rewrite of `/api/*` to Render (one origin, but it affects client-IP rate limiting, §6.7).
 - **Render tier:** free instances sleep and have limited memory; Argon2id and cold starts make a paid instance likely (O16).
 
 ## 9. A3 archive and reuse assessment
@@ -464,12 +466,18 @@ Reuse happens only by re-applying selected archive files in an approved phase, w
 - **O9:** custom first-party domain, `app.<domain>` (Vercel) and `api.<domain>` (Render); host-only `__Host-pebble_session` cookie on the API host; exact-origin CORS with credentials, never a wildcard; origins configurable in T3; registration and deployment in T6.
 - **Android:** the opaque token is returned once by the Android sign-in route; stored in DataStore with a Keystore-backed AEAD key; excluded from Auto Backup; never logged; cleared on 401 or sign-out; no refresh tokens.
 - **O17 (events):** `auth.sign_in.succeeded|failed|rate_limited`, `auth.session.revoked`, `auth.reset.requested|completed`, `auth.verification.completed`, `auth.email.sent|failed`, carrying only an account ID, an HMAC-derived IP identifier and a reason code.
+  *Implementation note (B3, awaiting review):* the decided names are kept unchanged. B3 adds `auth.password.changed`, `auth.registration.accepted` and `auth.rate_limited` (rate-limited registration, resend and reset requests), and, for durable intake (D4), `auth.request.accepted`, `auth.request.failed` and `auth.verification.requested`. The intake events carry a request ID and never an IP identifier. Every event's vocabulary is a closed list in `backend/app/auth/events.py`.
 - **O19:** change password while signed in is in scope: current password required, policy and breach check, verification outside any connection, atomic update, other sessions revoked, current session kept.
-- **O20:** unverified accounts are purged seven days after creation by the maintenance pass, using database time.
+- **O20:** unverified accounts are purged seven days after creation by the maintenance pass, using database time. *Amended 2026-12-27:* an account is kept while it has a live, unexpired verification link, so that a link requested late in the window keeps its 24 hours.
 - **N1:** T3 creates only `app_auth` objects; M4 creates `app.profiles`, backfills profiles and adds profile creation to registration. **N2:** email tokens are derived (HMAC of purpose and a random seed with the email-token key); only the seed and SHA-256(token) are stored. **N3:** authentication endpoints use separate short transactions (rate limit; credential read; final state change) with Argon2 outside any connection and never two pooled connections at once; business endpoints keep the T2 model. **N4:** `argon2-cffi`, `httpx` (runtime), `email-validator`; stdlib SMTP. **N5:** three independent keys (above). **N6:** trusted proxies only by explicit configuration. **N7:** forward-only `npm run db:migrate` on the local database is authorised during T3; no reset, down, up or volume change.
 - **Corrections (2026-12-09):** (A) the session type comes from separate Web and Android sign-in routes, never from a request field; (B) the final sign-in transaction re-checks the credential version and account state under the account row lock, which password reset and change also take first; (C) the session cap is enforced under the same lock; (D) no cascade from `app_auth` may reach `app`; (E) timing parity is measured in bands, without artificial sleeps, and existing-account notifications are rate-limited.
 
 **O21 waived for T2 [Decision, 2026-12-09]:** the product owner explicitly waived the Neon verification spike as a precondition of T2, because T2 uses only the local stack. It stays **mandatory before any hosted runtime and before T6**. No Neon resource was created.
+
+The table below is the original list. For every decided row, the decisions above replace its recommendation (for example, O8 is `SameSite=Strict` and O7 has no progressive delay). What remains:
+
+- **Open decisions:** O15, O16 and O21.
+- **Decided, with work left for T6:** O4 (measure Argon2id on the deployment instance before raising its parameters), O5 (choose the production email provider), O7 (validate trusted proxies and client IPs on Render), O9 (register and deploy the domain), O11 (re-size the runtime pool from Render instances and Neon limits) and O17 (production logging and error reporting).
 
 | # | Decision | Recommendation for review | Blocks |
 |---|---|---|---|
@@ -502,7 +510,7 @@ Reuse happens only by re-applying selected archive files in an approved phase, w
 | SQL injection or compromised backend | RLS identity can be forged | Parameterised queries only; RLS documented as defence against bugs, not compromise (§5.5) |
 | `SECURITY DEFINER` misuse | Privilege escalation | Narrow helpers only, empty `search_path`, fully qualified names, no dynamic SQL, no `PUBLIC` execute (§5.6) |
 | Function `EXECUTE` and type `USAGE` defaulting to `PUBLIC` | Unintended callable functions or usable types | Global default-privilege revocations, run by `pebble_owner` before any function or type is created (§5.2); catalog tests |
-| Web and API cross-site | Web sign-in fails or CSRF protection weakened | Decide O9 before Web sign-in; never use `localStorage` |
+| Web and API cross-site | Web sign-in fails or CSRF protection weakened | One custom domain for Web and API (O9, decided 2026-12-09; registered in T6); never use `localStorage` |
 | Stale timeouts on pooled connections | New limits not applied | Recycle pool after changes; T1 test (§5.8) |
 | Email deliverability and timing | Blocked sign-up; enumeration through timing | Provider with domain authentication; outbox (§6.6) |
 | Floating-point money | Wrong balances | `Numeric(19,4)`, `Amount` models, JSON-number test (§5.4) |
@@ -518,10 +526,10 @@ Each phase needs explicit approval to start. The M4 identity and space foundatio
 | **T0 — Preserve and document** | A3 archive; transition record (revisions 1 and 2); documentation reconciliation | Archive verified; documents consistent; product-owner review |
 | **T1 — Local database, Alembic baseline and minimal CI** | See [T1 entry and exit criteria](#t1-entry-and-exit-criteria). **Accepted; merged through PR #9 on 2026-12-09** ([status](#t1-status-2026-12-08)) | See below |
 | **T2 — Backend skeleton on SQLAlchemy** | Re-apply reviewed A3 modules; engine with the §5.1 guard; session lifecycle (§5.4); health endpoint; money JSON test. **Accepted; merged through PR #10 on 2026-12-09** ([status](#t2-status-2026-12-09)) | Unit and integration tests pass in CI; startup refuses a non-compliant role; no PyJWT |
-| **T3 — First-party authentication** | Requires O1–O8, O17 (events), O19, O20 (**decided 2026-12-09**, §10). **In progress on `t3/auth-foundation`; B1 implemented locally** ([status](#t3-status-2026-12-09)). `app_auth` schema objects, registration, verification, sign-in, sign-out, reset, rate limits, outbox; Mailpit locally | Security suite passes: generic responses, timing parity, fixation, transport binding, single-use tokens, reset revokes sessions, CSRF incl. login, rate limits before hashing; no plaintext token or password in database or logs |
+| **T3 — First-party authentication** | Requires O1–O8, O17 (events), O19, O20 (**decided 2026-12-09**, §10). **In progress on `t3/auth-foundation`: B1 and B2 accepted; B3 implemented, verified in private CI (2026-12-27) and partly locally, awaiting review; B4 not started** ([status](#t3-status-2026-12-09)). `app_auth` schema objects, registration, verification, sign-in, sign-out, reset, rate limits, outbox; Mailpit locally | Security suite passes: generic responses, timing parity, fixation, transport binding, single-use tokens, reset revokes sessions, CSRF incl. login, rate limits before hashing; no plaintext token or password in database or logs |
 | **T4 — Supabase retirement** | Separate review and approval: remove `supabase/`, the Supabase CLI dependency and `supabase:*` scripts, `package-lock.json` entries, obsolete `.gitignore` entries; stop the old containers and decide on their volumes; delete `backend/.env.local` (retired local credentials) | §13 shows no remaining active reference; CI green on the Compose stack only |
 | **T5 — CI expansion** | Add contract tests, secrets scanning, Web and Android jobs as those projects appear | Full CI green on every pull request |
-| **T6 — Client scaffolds and hosting** | Empty Vite/React/TypeScript project; empty Android project; staging on Neon, Render, Vercel after O5, O9, O15–O17 and O21 | Staging health endpoint; Web build deploys; migrations applied only by the release step |
+| **T6 — Client scaffolds and hosting** | Empty Vite/React/TypeScript project; empty Android project; staging on Neon, Render, Vercel after O15, O16, O21 and the T6 parts of O4, O5, O7, O9, O11 and O17 ([§10](#10-outstanding-technical-decisions)) | Staging health endpoint; Web build deploys; migrations applied only by the release step |
 | **M4 foundation** | Identity and spaces schema, memberships, invitations, RLS policies and helpers, audit foundation ([implementation sequence](technical-decisions.md#implementation-sequence)) | Cross-space isolation tests (database and `tests/isolation/`) pass; vertical slice sign-up → personal space → family → invitation → accept with verified email |
 
 ### T1 entry and exit criteria
@@ -600,14 +608,14 @@ Implemented on branch `t2/backend-foundation` from `main` at `95679b0`. **Uncomm
 | Area | Delivered |
 |---|---|
 | Schema | Alembic revision `9dc99c11277d` (forward-only, `lock_timeout` first, run as `pebble_owner`): `app_auth.accounts`, `password_credentials`, `sessions`, `account_tokens`, `rate_limits`, `email_outbox`. No RLS (O12). Only SHA-256 digests of tokens, random seeds for email tokens and HMACs of rate-limit subjects are stored; every digest column is checked to be 32 bytes. One live token per account and purpose (partial unique index); `password_credentials.version` for the sign-in/reset race (correction B). The revision asserts its own grant set and refuses to run on a non-empty `app_auth` |
-| Grants | `pebble_backend`: `SELECT`, `INSERT` and (except `password_credentials`) `DELETE` on the six tables, and `UPDATE` only on the listed state columns (19 columns); nothing for `PUBLIC`; no `TRUNCATE`, `REFERENCES`, `TRIGGER` or `MAINTAIN`; nothing owned by the runtime. Pinned by catalog tests |
+| Grants | `pebble_backend`: `SELECT`, `INSERT` and (except `password_credentials`) `DELETE` on the six tables, and `UPDATE` only on the listed state columns (19 columns); nothing for `PUBLIC`; no `TRUNCATE`, `REFERENCES`, `TRIGGER` or `MAINTAIN`; nothing owned by the runtime. Pinned by catalog tests. B3 revision `3d86e34029a5` adds a seventh table, `auth_requests`: `SELECT`, `INSERT`, `DELETE` and `UPDATE` on `attempts`, `next_attempt_at` and `last_error_class` only (22 `UPDATE` columns in all); never on the stored address. Revision `7c1f0b9a52de` (2026-12-27; applied only to ephemeral CI databases) drops the table's `password_hash` column and changes no privilege |
 | Primitives | `app/auth/crypto.py` (256-bit session tokens, SHA-256 digests, N2 email-token derivation, O8 CSRF derivation, rate-limit subject HMACs, all domain-separated); `app/auth/emails.py` (NFC only; surrounding whitespace and control or format characters refused, never trimmed; `email-validator` without DNS); `app/auth/passwords.py` (O2 policy with NFC, Argon2id 19 MiB / t=2 / p=1, two concurrent hashes per process, dummy hash, rehash only when weaker); `app/auth/breach.py` (O3 HIBP range check, strict 2-second deadline, fail open); `app/auth/rate_limit.py` (O7 thresholds, atomic upserts, database-time windows, `Retry-After`) |
 | Configuration | `PEBBLE_RATE_LIMIT_HMAC_KEY`, `PEBBLE_EMAIL_TOKEN_KEY`, `PEBBLE_CSRF_KEY` (required, URL-safe base64 of at least 32 bytes, all different; startup fails otherwise); `PEBBLE_HIBP_ENABLED`, `PEBBLE_HIBP_BASE_URL` (https only). `npm run db:up`/`db:migrate`/`db:test` create the three local key files in `infra/local/.secrets/` when missing and pass them to the test process only |
 | Dependencies | Runtime adds `argon2-cffi` 25.1.0, `email-validator` 2.4.0 (with its required `dnspython`, unused because deliverability checks are off) and `httpx` 0.28.1 (moved from the development group for the HIBP check) |
 
 **Carried into B2 and B3 (from the B1 review):** email lookups must compare `email = CAST(:email AS public.citext)`, because `citext` compared with a `text` or `varchar` parameter is case-sensitive (verified), with a mixed-case lookup test; the sliding idle refresh must set `idle_expires_at = LEAST(now() + idle, absolute_expires_at)` (a `CHECK` enforces it); token issuance should take the account row lock first, so that concurrent issuance is serialised rather than surfacing the `account_tokens_live_key` violation; the outbox must pair `verify_email` with `email_verification` tokens and `reset_password` with `password_reset` tokens (asserted in code and tests); sign-in must bound the submitted password length before verification.
 
-**B2 (reviewed 2026-12-09; committed on `t3/auth-foundation`, draft PR #11):**
+**B2 (accepted 2026-12-09; commit `bd2ff29`, draft PR #11, CI run 48291330738 green):**
 
 | Area | Delivered |
 |---|---|
@@ -620,7 +628,7 @@ Implemented on branch `t2/backend-foundation` from `main` at `95679b0`. **Uncomm
 | Proxy (N6) | The documented local server command uses `--no-proxy-headers` (test-enforced); the application reads only the ASGI peer address. Rate-limit IP subjects are the IPv4 address or the IPv6 /64 (IPv4-mapped addresses count as IPv4) |
 | Independent review | No blocker. Fixed: the sliding refresh locked the session row before the account row (a deadlock between two account-locking requests, or with a sign-in enforcing the cap); the cap update could overwrite a concurrent sign-out; IPv6 clients were limited per address, not per /64; Web sign-in left the previously held session live. Tests strengthened: the cap race now releases every sign-in into its final transaction together; new deterministic tests for `SKIP LOCKED`, for no session lock while waiting for the account, and for the cap against a concurrent sign-out. Each new or strengthened test was shown to fail with its fix reverted |
 
-**Public routes (binding for B3).** Transport problems (ambiguous credentials, a bearer token
+**Public routes (binding for B3; implemented there as `require_public_request`).** Transport problems (ambiguous credentials, a bearer token
 from a browser, a refused Origin or CSRF token, an unknown session) are only *recorded* by the
 request session; `CurrentSession` raises them. A route that does not declare
 `CurrentSession` never sees them: a refused cookie request simply runs without identity. The
@@ -631,7 +639,56 @@ sign-in does: a request carrying `Origin` must carry exactly an allowed one, a r
 `CurrentSession`. Requests without browser markers (the Android app) are not subject to
 Origin checks, and CSRF tokens do not apply because there is no session.
 
-**Not yet implemented (B3–B4):** registration, verification, resend, password reset and change, the outbox dispatcher, email, the maintenance pass and security events. B3 must take the account row lock first in reset and change, as sign-in does. Account deletion is not a T3 target: when M4 adds it, deleting the `app_auth.accounts` row cascades only to `app_auth` rows (nothing outside `app_auth` references it, test-enforced), and the profile tombstone and audit history in `app` are kept as approved.
+**B3 (implemented on `t3/auth-foundation`; uncommitted, awaiting review; revision `3d86e34029a5` applied to `pebble-local` on 2026-12-10). What has and has not been verified is in [B3 verification state](#b3-verification-state-2026-12-10):**
+
+| Area | Delivered |
+|---|---|
+| Routes | `POST /v1/auth/registrations`, `POST /v1/auth/email-verifications/check`, `POST /v1/auth/email-verifications`, `POST /v1/auth/email-verifications/resend`, `POST /v1/auth/password-resets`, `POST /v1/auth/password-resets/complete` (public), `PUT /v1/auth/password` (signed in, cookie or bearer); all `Cache-Control: no-store`; in `backend/openapi.json` with exact security and status codes; no schema exposes a digest, seed, hash or subject HMAC |
+| Public transport | `require_public_request` runs before body parsing: any `Authorization` header is refused (with a cookie `400 ambiguous-credentials`, otherwise `400 wrong-transport`); a cookie or browser markers require exactly an allowed `Origin` and no contradicting `Sec-Fetch-Site`; requests without markers (Android) pass |
+| Registration (§6.1, correction E; email-only since 2026-12-27) | Route: an email address only; rate limit and the stored request in one transaction (durable intake, below). Worker, in the transaction that completes the request: `INSERT … ON CONFLICT ON CONSTRAINT accounts_email_key DO NOTHING`. New: a pending account (no credential), verification token and `verify_email` intent. Pending: account locked; a new token superseding the live one, and `verify_email`. Verified: account locked; `account_exists` at most once per 24 hours. Disabled: nothing |
+| Password creation (§6.1, 2026-12-27) | `POST /v1/auth/email-verifications/check`: rate limit, then a read; `204` or `400`, nothing else. `POST /v1/auth/email-verifications` (token and password): rate limit; token read; policy, HIBP and Argon2id on no connection; final transaction locks the account, re-checks that it is active and unverified, consumes the token, stores the credential, marks the address verified and supersedes an outstanding reset token |
+| Verification, resend, reset (§6.5) | Resend and reset request are stored by the route and issued by the worker. Conditional single-use consumption under the account lock; superseding on issuance; reset completion replaces the credential (version + 1), marks the address verified, revokes all sessions (`password_reset`), supersedes reset and verification tokens and queues `password_changed` (none for an account's first password) |
+| Password change (N3) | Session lookup and account rate limit; read; Argon2 verify, policy, HIBP and hash on no connection; final transaction locks the account, re-checks the account, the session and the credential version (`409` on a concurrent change), revokes other sessions (`password_change`) |
+| Timing (§6.6) | Measured with production Argon2id and the real database: at service level (both steps of each operation) the existing-address registration path is weakly distinguishable (P(slower) 0.60 to 0.67) and the known-address reset request clearly so (0.87 to 0.94). With durable intake the routes do no account lookup before the `202`; the work before the response is the same for every address. Timing over real HTTP with the durable intake is measured by `test_auth_timing.py`, kept as a regression test: it passed in private CI on 2026-12-27 (twice in one run; every path within its parity band of 0.35 to 0.65) and has not been run locally with this design. No artificial delay. *Historical:* an interim mitigation ran the account work as a FastAPI background task after the response (over HTTP 0.36 to 0.56) and was replaced before acceptance because an accepted request could be lost |
+| Durable intake (D1 to D4, approved 2026-12-09) | Revision `3d86e34029a5` (applied to `pebble-local` on 2026-12-10): `app_auth.auth_requests` holds **pending requests only** (kind, canonical address, attempts, next attempt, last error class, 24-hour expiry; its `password_hash` column is removed by `7c1f0b9a52de`, written on 2026-12-27 and applied only to ephemeral CI databases). Route: the rate limit and the insert in one transaction; `202` only after its commit, `500` if it fails. Worker: claims due requests (`MATERIALIZED` CTE, `SKIP LOCKED`, batch 10, 60-second lease counted as an attempt); per request one transaction re-locks it under the claimed attempt count, does the account work and deletes it; failures retry after 10 s doubling to 1 h; after 10 attempts the request is given up (deleted); a stopping worker hands back unprocessed claims. Retry, give-up and release all require the claimed attempt count, so a worker whose lease ran out cannot act on a newer claim. Maintenance deletes requests past their expiry. Each request given up or expired emits `auth.request.failed` (`attempts_exhausted` or `request_expired`). The worker is on by default, runs without SMTP (intents stay `pending`), and only `PEBBLE_ENVIRONMENT=test` may disable it. **Least privilege (pre-migration review):** the runtime cannot update the stored address; deleting given-up requests instead of keeping a `dead` state removed the need for that privilege (D1 allows immediate deletion) |
+| Outbox and delivery (O5, O6) | Claim in a `MATERIALIZED` CTE with `FOR UPDATE SKIP LOCKED`, lease 300 s, batch 5; guarded state updates; backoff 30 s doubling to 3600 s, 8 attempts; refusals (template and token mismatch, spent token, inactive account, already verified); at-least-once with a stable `Message-ID`; SMTP `starttls`, `tls` or loopback-only `none`; plain-text templates with fragment links; verified end to end through Mailpit |
+| Maintenance (O20) | Six bounded tasks (unverified accounts without a live verification link, rate-limit windows, finished outbox rows, spent tokens, ended sessions, expired stored requests), each batch selected and locked once (`MATERIALIZED` CTE, `SKIP LOCKED`), at most 20 batches per task per pass, run by the worker every 10 minutes on its own one-connection engine |
+| Events (O17, D4) | `pebble.auth.events`, JSON, closed vocabularies for event, reason and template; IP as a keyed 8-byte identifier; emitted after commit. Request events (`auth.request.accepted`, `auth.request.failed`, and the worker's `auth.registration.accepted`, `auth.verification.requested`, `auth.reset.requested`) carry the request ID and never an IP identifier |
+| Worker and lifespan | One `AuthRuntime` per process (built once, closed exactly once on every shutdown and startup-failure path, unit-tested). One worker thread with its own one-connection engine: stored requests, then email dispatch (if SMTP is configured), then maintenance when due; stopped before the runtime is closed and the engine disposed. Stop waits up to 30 s; a pass that outlives it is logged as an error and the worker's engine is then disposed by the thread when the pass ends, never while in use (unit-tested) |
+| Findings fixed during B3 | (1) The maintenance tests found that `DELETE … WHERE id IN (SELECT … LIMIT n FOR UPDATE SKIP LOCKED)` could delete more than `n` rows: PostgreSQL planned a nested-loop semi-join that re-ran the subquery per row, and rows the statement had already deleted were skipped, so `LIMIT` picked further ones. Every maintenance batch and the outbox claim now select their rows once in a `MATERIALIZED` CTE; tests pin both bounds. The B2 session-cap statement has the same plan shape but stays correct (the kept rows come first and are never modified); a test now pins it. (2) Public routes accepted a bearer `Authorization` header without browser markers; they now refuse any `Authorization`. (3) Measured timing differences, mitigated by durable intake (above) |
+| Local runner and CI | Integration tests run stored requests by ID and run the global passes behind a fence that locks pre-existing rows; `db:test` now also requires Mailpit to be running; CI's `dbctl up` already waits for every service's health check, Mailpit's `readyz` included, before the suites |
+
+#### B3 verification state (2026-12-10)
+
+**Updated 2026-12-27:** the generic refusal of unverified sign-ins (2026-12-11) and email-only registration (2026-12-27) came after the local results recorded here. The code and tests with both changes then passed CI in a private copy of the repository (the same `ci.yml`, on ephemeral databases that are discarded; run 52126299588). Revision `7c1f0b9a52de` has not been applied to `pebble-local` or any other persistent database.
+
+B3 is still uncommitted here and awaiting review, and no hosted database exists. **T3 is not ready for deployment:** a finding on the sign-in rate limits is open, and B4 has not started.
+
+Except for the private CI row, everything below is local (`pebble-local`, Windows 11).
+
+| State | Items |
+|---|---|
+| Implemented and locally verified | Revision `3d86e34029a5` (parent `9dc99c11277d`) applied by `npm run db:migrate`. Acceptance groups A–H have each passed once on the migrated database, 290 tests in all, **but not in one run** ([sequence](#b3-acceptance-sequence) below). Rows that were in the database beforehand were unchanged. Ruff and strict mypy pass |
+| Verified in private CI on Linux (2026-12-27), not locally | The upgrade from empty and the stepwise upgrade through `7c1f0b9a52de`, each followed by the full database and integration suites in one run (471 tests, all passed both times), B2's session and race tests and response-time parity over real HTTP (`test_auth_timing.py`) included. The upgrade of a database that already holds a waiting registration and a live verification link (`test_auth_migration_upgrade.py`; the services run there as `pebble_owner`) |
+| Implemented, not fully verified | Locally, the current working tree as a whole: no acceptance group has been rerun since the latest redaction-hook change, `7c1f0b9a52de` is not applied, and the timing tests and the full `npm run db:test` run have not been run on the migrated database; an earlier full local run that stalled is undiagnosed. The worker as a long-running process |
+| Next T3 batch, not started | **B4**, security acceptance and closure |
+| Deferred to later phases | `app.profiles`, profile creation at registration and account deletion (M4); production email provider, SMTP authentication, trusted-proxy configuration, production log handling, Argon2id measurement on the deployment instance and runtime-pool sizing (T6); hosted verification (O21, before any hosted runtime) |
+| Not implemented | An authentication-key rotation mechanism and a session-listing UI (neither is planned for the MVP); the Web and Android sign-in screens (T6 onwards), so the links in Pebble's emails have no pages to open yet |
+
+##### B3 acceptance sequence
+
+All on 2026-12-10, on the migrated database:
+
+1. **A–E passed:** A, schema, roles and migration state (90); B, intake (16); C, test isolation (1); D, registration (123); E, password lifecycle (24).
+2. **F failed one of its 16 tests,** and the run stopped. The Mailpit delivery test needs the background worker, which the shared test settings turn off.
+3. **The test was corrected,** and the integration suite's first redaction changes were made. Then **F–H passed:** F, outbox and Mailpit delivery (16); G, maintenance (11); H, lifecycle races (9).
+4. **The redaction hooks were changed again** (`backend/tests/integration/conftest.py`).
+
+A–E were not rerun after step 3, and no group has been rerun since step 4. The total of 290 adds the passing results of steps 1 and 3; it is not the result of one run, and it does not show that the current working tree passes.
+
+**Remaining (B4):** security acceptance and closure: the independent review of B3, the complete threat walk-through, and T3 sign-off. Not T3 targets: a hosted SMTP provider (no email resources are provisioned), account deletion (M4) and a key-rotation mechanism.
+
+**Not part of T3:** account deletion. When M4 adds it, deleting the `app_auth.accounts` row cascades only to `app_auth` rows (nothing outside `app_auth` references it, test-enforced), and the profile tombstone and audit history in `app` are kept as approved.
 
 ## 13. Remaining Supabase references
 
@@ -676,7 +733,7 @@ Findings of the independent review (2026-12-08). "Resolved (T0)" means the decis
 | I8 | SQLAlchemy session lifecycle, `DISCARD ALL` | Resolved (T0) as design: §5.4; implemented T2 |
 | I9 | Role timeouts | Resolved (T0): §5.8; validated T1 |
 | I10 | Neon assumptions | Partly verified (§5.1, §5.9); remainder O21 |
-| I11–I17 | Fixation, outbox, squatting, Argon2 DoS, proxy coupling, transport binding, change-password scope | Resolved (T0) as T3 requirements (§6); O19 open |
+| I11–I17 | Fixation, outbox, squatting, Argon2 DoS, proxy coupling, transport binding, change-password scope | Resolved (T0) as T3 requirements (§6); implemented in T3 B2 and B3, including O19 (decided 2026-12-09) |
 | I18 | `accounts.email` uniqueness wording | Resolved (T0): plain `UNIQUE` (§6.1) |
 | I19 | FastAPI `Decimal` to JSON number | Recorded (§5.4); implemented T2 |
 | I20 | `version_id_col` versus client version | Recorded (§5.4); implemented M5 |
