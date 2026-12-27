@@ -36,6 +36,8 @@ EXPECTED_TABLE_GRANTS = {
     "account_tokens": {"SELECT", "INSERT", "DELETE"},
     "rate_limits": {"SELECT", "INSERT", "DELETE"},
     "email_outbox": {"SELECT", "INSERT", "DELETE"},
+    # Revision 3d86e34029a5 (durable request intake, D1 to D4).
+    "auth_requests": {"SELECT", "INSERT", "DELETE"},
 }
 EXPECTED_UPDATE_COLUMNS = {
     "accounts": {"status", "email_verified_at", "updated_at"},
@@ -51,6 +53,8 @@ EXPECTED_UPDATE_COLUMNS = {
         "last_error_class",
         "sent_at",
     },
+    # Claims, leases and retries only: never the address.
+    "auth_requests": {"attempts", "next_attempt_at", "last_error_class"},
 }
 EXPECTED_COLUMNS = {
     "accounts": {
@@ -111,6 +115,16 @@ EXPECTED_COLUMNS = {
         "last_error_class": "text",
         "created_at": "timestamptz",
         "sent_at": "timestamptz",
+    },
+    "auth_requests": {
+        "id": "uuid",
+        "kind": "text",
+        "email": "citext",
+        "attempts": "int4",
+        "next_attempt_at": "timestamptz",
+        "last_error_class": "text",
+        "created_at": "timestamptz",
+        "expires_at": "timestamptz",
     },
 }
 
@@ -239,7 +253,9 @@ def _in_thread(work: Callable[[], object]) -> tuple[threading.Thread, list[objec
 # ------------------------------------------------------------------------- catalog
 
 
-def test_exactly_six_tables_owned_by_pebble_owner_without_rls(owner_engine: Engine) -> None:
+def test_exactly_the_approved_tables_owned_by_pebble_owner_without_rls(
+    owner_engine: Engine,
+) -> None:
     with owner_engine.connect() as conn:
         rows = conn.execute(
             text(
@@ -320,6 +336,85 @@ def test_no_column_can_hold_a_raw_token_password_or_ip(owner_engine: Engine) -> 
         )
     for column in ("token_hash", "subject_hmac", "seed"):
         assert any(f"octet_length({column}) = 32" in check for check in checks), column
+
+
+def test_auth_requests_constraints_and_indexes_are_exactly_the_approved_set(
+    owner_engine: Engine,
+) -> None:
+    """Revisions 3d86e34029a5 and 7c1f0b9a52de (which removed the password hash and its two
+    checks), pinned independently of the migration modules."""
+    with owner_engine.connect() as conn:
+        constraints = {
+            name: kind
+            for name, kind in conn.execute(
+                text(
+                    "SELECT conname, contype::text FROM pg_catalog.pg_constraint"
+                    " WHERE conrelid = 'app_auth.auth_requests'::regclass AND contype <> 'n'"
+                )
+            ).tuples()
+        }
+        indexes = {
+            name: (method, unique, whole, tuple(index_columns))
+            for name, method, unique, whole, index_columns in conn.execute(
+                text(
+                    "SELECT c.relname, am.amname, i.indisunique, i.indpred IS NULL,"
+                    " array_agg(a.attname::text ORDER BY k.n)"
+                    " FROM pg_catalog.pg_index AS i"
+                    " JOIN pg_catalog.pg_class AS c ON c.oid = i.indexrelid"
+                    " JOIN pg_catalog.pg_am AS am ON am.oid = c.relam"
+                    " CROSS JOIN LATERAL pg_catalog.unnest(i.indkey::int2[])"
+                    " WITH ORDINALITY AS k(attnum, n)"
+                    " JOIN pg_catalog.pg_attribute AS a"
+                    " ON a.attrelid = i.indrelid AND a.attnum = k.attnum"
+                    " WHERE i.indrelid = 'app_auth.auth_requests'::regclass"
+                    " GROUP BY c.relname, am.amname, i.indisunique, i.indpred IS NULL"
+                )
+            ).tuples()
+        }
+        defaults = {
+            column: expression
+            for column, expression in conn.execute(
+                text(
+                    "SELECT a.attname, pg_catalog.pg_get_expr(d.adbin, d.adrelid)"
+                    " FROM pg_catalog.pg_attrdef AS d JOIN pg_catalog.pg_attribute AS a"
+                    " ON a.attrelid = d.adrelid AND a.attnum = d.adnum"
+                    " WHERE d.adrelid = 'app_auth.auth_requests'::regclass"
+                )
+            ).tuples()
+        }
+        not_null = set(
+            conn.execute(
+                text(
+                    "SELECT attname FROM pg_catalog.pg_attribute"
+                    " WHERE attrelid = 'app_auth.auth_requests'::regclass"
+                    " AND attnum > 0 AND NOT attisdropped AND attnotnull"
+                )
+            ).scalars()
+        )
+    assert constraints == {
+        "auth_requests_pkey": "p",
+        "auth_requests_kind_check": "c",
+        "auth_requests_email_check": "c",
+        "auth_requests_attempts_check": "c",
+        "auth_requests_expiry_check": "c",
+        "auth_requests_error_class_check": "c",
+    }
+    assert indexes == {
+        "auth_requests_pkey": ("btree", True, True, ("id",)),
+        "auth_requests_due_idx": ("btree", False, True, ("next_attempt_at", "id")),
+        "auth_requests_expires_idx": ("btree", False, True, ("expires_at",)),
+    }
+    assert defaults == {"attempts": "0", "next_attempt_at": "now()", "created_at": "now()"}
+    # Only the last error class may be NULL.
+    assert not_null == {
+        "id",
+        "kind",
+        "email",
+        "attempts",
+        "next_attempt_at",
+        "created_at",
+        "expires_at",
+    }
 
 
 def test_runtime_table_privileges_are_exactly_the_approved_set(owner_engine: Engine) -> None:
@@ -426,7 +521,13 @@ def test_nothing_outside_app_auth_references_app_auth(owner_engine: Engine) -> N
         "UPDATE app_auth.password_credentials SET account_id = gen_random_uuid() WHERE false",
         "DELETE FROM app_auth.password_credentials WHERE false",
         "UPDATE app_auth.email_outbox SET template = 'verify_email' WHERE false",
+        "UPDATE app_auth.auth_requests SET id = gen_random_uuid() WHERE false",
+        "UPDATE app_auth.auth_requests SET kind = 'registration' WHERE false",
+        "UPDATE app_auth.auth_requests SET created_at = now() WHERE false",
+        "UPDATE app_auth.auth_requests SET expires_at = now() WHERE false",
+        "UPDATE app_auth.auth_requests SET email = 'x@example.com' WHERE false",
         "TRUNCATE app_auth.rate_limits",
+        "TRUNCATE app_auth.auth_requests",
         "ALTER TABLE app_auth.accounts ADD COLUMN x integer",
         "CREATE INDEX probe_idx ON app_auth.accounts (status)",
         "DROP TABLE app_auth.email_outbox",
@@ -584,6 +685,34 @@ def test_unicode_domains_are_case_insensitive_too(runtime_engine: Engine) -> Non
             " window_seconds, window_start, count, expires_at) VALUES ('sign_in', 'email',"
             " 'raw@example.com'::bytea, 60, now(), 1, now() + interval '1 minute')",
             "rate_limits_subject_hmac_check",
+        ),
+        # Stored requests (3d86e34029a5).
+        (
+            "INSERT INTO app_auth.auth_requests (id, kind, email, expires_at) VALUES"
+            " (gen_random_uuid(), 'invitation', 'x@example.com', now() + interval '1 day')",
+            "auth_requests_kind_check",
+        ),
+        (
+            "INSERT INTO app_auth.auth_requests (id, kind, email, expires_at) VALUES"
+            " (gen_random_uuid(), 'password_reset', ' a@b.c', now() + interval '1 day')",
+            "auth_requests_email_check",
+        ),
+        (
+            "INSERT INTO app_auth.auth_requests (id, kind, email, expires_at) VALUES"
+            " (gen_random_uuid(), 'password_reset', 'x@example.com', now() - interval '1 s')",
+            "auth_requests_expiry_check",
+        ),
+        (
+            "INSERT INTO app_auth.auth_requests (id, kind, email, attempts, expires_at)"
+            " VALUES (gen_random_uuid(), 'password_reset', 'x@example.com', -1,"
+            " now() + interval '1 day')",
+            "auth_requests_attempts_check",
+        ),
+        (
+            "INSERT INTO app_auth.auth_requests (id, kind, email, last_error_class,"
+            " expires_at) VALUES (gen_random_uuid(), 'password_reset', 'x@example.com',"
+            " 'boom for victim@example.com', now() + interval '1 day')",
+            "auth_requests_error_class_check",
         ),
     ],
 )

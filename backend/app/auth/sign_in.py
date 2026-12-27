@@ -19,9 +19,12 @@
 At most one pooled connection is in use at any moment, and none during hashing. The session
 type is the caller's argument (the route), never a request field (correction A).
 
-Responses: wrong password, unknown email, invalid email, over-long password and a disabled
-account all give the same generic ``401``. Only the correct password of an unverified
-account gives ``403 email-not-verified`` (§6.1: it reveals nothing beyond the password).
+Responses: wrong password, unknown email, invalid email, over-long password, a disabled
+account and an unverified account all give the same generic ``401`` (§6.1). The correct
+password of an unverified account is not distinguished: anyone can register an address with
+a password of their choice, so knowing it proves nothing about the address, and a distinct
+answer would reveal whether the address already had an account. Only the security event
+records the difference.
 """
 
 from __future__ import annotations
@@ -33,7 +36,7 @@ from typing import Final
 
 from sqlalchemy import Engine, text
 
-from app.auth import rate_limit
+from app.auth import events, rate_limit
 from app.auth.crypto import new_session_token, token_digest
 from app.auth.emails import InvalidEmailError, canonical_email, rate_limit_email
 from app.auth.passwords import MAX_PASSWORD_LENGTH, HashingCapacityError, normalize_password
@@ -45,15 +48,6 @@ from app.errors import Problem
 
 def invalid_credentials() -> Problem:
     return Problem(401, "invalid-credentials", "Invalid email or password")
-
-
-def email_not_verified() -> Problem:
-    return Problem(
-        403,
-        "email-not-verified",
-        "Email not verified",
-        "Verify your email address before signing in.",
-    )
 
 
 def too_many_attempts(retry_after: int) -> Problem:
@@ -137,11 +131,14 @@ def sign_in(
     # 1. Count the attempt and commit it before anything else.
     with engine.begin() as connection:
         decision = rate_limit.consume(connection, runtime.rate_limit_key, "sign_in", limited)
+    key = runtime.rate_limit_key
     if not decision.allowed:
+        events.emit("auth.sign_in.rate_limited", ip=ip, ip_key=key)
         raise too_many_attempts(decision.retry_after_seconds or 1)
 
     normalized = normalize_password(password)
     if canonical is None or len(normalized) > MAX_PASSWORD_LENGTH:
+        events.emit("auth.sign_in.failed", ip=ip, ip_key=key, reason="invalid_credentials")
         raise invalid_credentials()
 
     # 2. Read the account and credential in a short transaction of its own.
@@ -150,6 +147,8 @@ def sign_in(
 
     # 3. Hash on no connection.
     hasher = runtime.hasher
+    account_id = row.id if row is not None else None
+    failure: events.Reason = "invalid_credentials"  # for the security event only
     try:
         if row is None or row.password_hash is None:
             hasher.verify_unknown_account(normalized)
@@ -159,10 +158,17 @@ def sign_in(
         if row.status != "active":
             raise invalid_credentials()
         if not row.email_verified:
-            raise email_not_verified()
+            failure = "email_not_verified"
+            raise invalid_credentials()
         rehash = hasher.hash(normalized) if hasher.needs_rehash(row.password_hash) else None
     except HashingCapacityError:
+        events.emit(
+            "auth.sign_in.failed", account_id=account_id, ip=ip, ip_key=key, reason="hashing_busy"
+        )
         raise authentication_busy() from None
+    except Problem:
+        events.emit("auth.sign_in.failed", account_id=account_id, ip=ip, ip_key=key, reason=failure)
+        raise
 
     token = new_session_token()
     digest = token_digest(token)
@@ -176,16 +182,31 @@ def sign_in(
             or not locked.email_verified
             or locked.credential_version != row.version
         ):
+            events.emit(
+                "auth.sign_in.failed",
+                account_id=row.id,
+                ip=ip,
+                ip_key=key,
+                reason="credential_changed",
+            )
             raise invalid_credentials()
         if rehash is not None:
             connection.execute(
                 _STORE_REHASH,
                 {"password_hash": rehash, "account_id": row.id, "version": row.version},
             )
+        replaced = 0
         if replaces is not None:
-            connection.execute(_REVOKE_REPLACED, {"token_hash": replaces, "account_id": row.id})
+            replaced = connection.execute(
+                _REVOKE_REPLACED, {"token_hash": replaces, "account_id": row.id}
+            ).rowcount
         created = create_session(connection, row.id, client_type, digest)
         rate_limit.reset(
             connection, runtime.rate_limit_key, "sign_in", "email_ip", limited["email_ip"]
         )
+    events.emit("auth.sign_in.succeeded", account_id=row.id, ip=ip, ip_key=key)
+    if replaced:
+        events.emit("auth.session.revoked", account_id=row.id, reason="sign_out")
+    if created.capped:
+        events.emit("auth.session.revoked", account_id=row.id, reason="session_cap")
     return SignInResult(row.id, token, digest, created)

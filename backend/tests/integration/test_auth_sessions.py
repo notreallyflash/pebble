@@ -329,39 +329,68 @@ def test_a_browser_can_never_obtain_a_bearer_token(stack: Stack, headers: dict[s
 # --------------------------------------------------------- generic failures
 
 
-def test_wrong_password_unknown_email_invalid_email_and_disabled_look_identical(
-    stack: Stack,
-) -> None:
+# Exactly what the CORS middleware adds to a response when the request has an allowed Origin.
+WEB_CORS_HEADERS = {
+    "access-control-allow-origin": WEB_ORIGIN,
+    "access-control-allow-credentials": "true",
+    "access-control-expose-headers": "Retry-After, Idempotent-Replayed",
+}
+
+
+def _comparable_headers(response: httpx.Response) -> dict[str, str]:
+    return {k: v for k, v in response.headers.items() if k != "date"}
+
+
+def test_every_refused_sign_in_looks_identical(stack: Stack) -> None:
+    """Per transport, every header (except the date) is the same whatever the account's state.
+    Between transports only the CORS headers differ: Web sends an Origin, Android does not."""
     _, email = stack.account()
     _, disabled = stack.account(status="disabled")
-    bodies = [
-        stack.web_sign_in(email, "a wrong password, long enough"),
-        stack.web_sign_in(unique_email("nobody")),
-        stack.web_sign_in("not an email address"),
-        stack.web_sign_in(disabled),
-        stack.android_sign_in(unique_email("nobody")),
-    ]
-    for response in bodies:
-        assert response.status_code == 401
-        assert response.json() == GENERIC_401
-        assert "set-cookie" not in response.headers
-    # Wrong password, unknown and disabled each cost one verification (dummy for unknown);
+    unverified_id, unverified = stack.account(verified=False)
+    cases = {
+        "wrong password": (email, "a wrong password, long enough"),
+        "unknown": (unique_email("nobody"), PASSWORD),
+        "invalid address": ("not an email address", PASSWORD),
+        "disabled": (disabled, PASSWORD),
+        "unverified": (unverified, PASSWORD),
+    }
+    web = {name: stack.web_sign_in(*case) for name, case in cases.items()}
+    android = {name: stack.android_sign_in(*case) for name, case in cases.items()}
+
+    web_headers = _comparable_headers(web["wrong password"])
+    android_headers = _comparable_headers(android["wrong password"])
+    for responses, expected_headers in ((web, web_headers), (android, android_headers)):
+        for name, response in responses.items():
+            assert response.status_code == 401, name
+            assert response.json() == GENERIC_401, name
+            assert response.content == web["wrong password"].content, name
+            assert _comparable_headers(response) == expected_headers, name
+            assert "set-cookie" not in response.headers, name
+
+    assert not any(header.startswith("access-control-") for header in android_headers)
+    assert web_headers == android_headers | WEB_CORS_HEADERS
+    assert web_headers["vary"] == android_headers["vary"] == "Origin"
+
+    assert stack.session_rows(unverified_id) == []
+    # Wrong password, unknown, disabled and unverified each cost one verification (dummy for
+    # unknown) and no rehash, on both transports;
     # the invalid address cannot be an account and costs none.
-    assert stack.spy.calls == [
-        "verify",
-        "verify_unknown_account",
-        "verify",
-        "verify_unknown_account",
-    ]
+    assert stack.spy.calls == ["verify", "verify_unknown_account", "verify", "verify"] * 2
 
 
-def test_unverified_account_reveals_only_with_the_correct_password(stack: Stack) -> None:
-    account_id, email = stack.account(verified=False)
+def test_an_unverified_account_is_refused_alike_with_the_right_or_a_wrong_password(
+    stack: Stack,
+) -> None:
+    # A weaker stored hash would be upgraded on success: it must not be (extra Argon2 work
+    # would make the right password of an unverified account slower to refuse).
+    weak = PasswordHasher(Argon2Parameters(time_cost=1, memory_cost_kib=512, parallelism=1))
+    account_id, email = stack.account(verified=False, hasher=weak)
     wrong = stack.web_sign_in(email, "a wrong password, long enough")
-    assert wrong.status_code == 401 and wrong.json() == GENERIC_401
     right = stack.web_sign_in(email)
-    assert right.status_code == 403
-    assert right.json()["type"] == "urn:pebble:problem:email-not-verified"
+    for response in (wrong, right):
+        assert response.status_code == 401 and response.json() == GENERIC_401
+    assert _comparable_headers(right) == _comparable_headers(wrong)
+    assert stack.spy.calls == ["verify", "verify"]
     assert stack.session_rows(account_id) == []
 
 

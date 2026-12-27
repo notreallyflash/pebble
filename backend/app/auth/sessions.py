@@ -86,6 +86,7 @@ class NewSession:
     created_at: datetime
     idle_expires_at: datetime
     absolute_expires_at: datetime
+    capped: int = 0  # sessions revoked by the cap to make room for this one
 
 
 @dataclass(frozen=True, slots=True)
@@ -239,7 +240,9 @@ def create_session(
 ) -> NewSession:
     """Insert a new session. The caller must already hold ``lock_account`` for the account
     in this transaction: the cap is only safe under that lock."""
-    connection.execute(_ENFORCE_CAP, {"account_id": account_id, "keep": MAX_ACTIVE_SESSIONS - 1})
+    capped = connection.execute(
+        _ENFORCE_CAP, {"account_id": account_id, "keep": MAX_ACTIVE_SESSIONS - 1}
+    ).rowcount
     lifetime = LIFETIMES[client_type]
     session_id = uuid.uuid4()
     row = connection.execute(
@@ -253,7 +256,9 @@ def create_session(
             "absolute": _seconds(lifetime.absolute),
         },
     ).one()
-    return NewSession(session_id, row.created_at, row.idle_expires_at, row.absolute_expires_at)
+    return NewSession(
+        session_id, row.created_at, row.idle_expires_at, row.absolute_expires_at, capped
+    )
 
 
 _REVOKE_ONE: Final = text(

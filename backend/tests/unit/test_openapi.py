@@ -211,7 +211,7 @@ def test_the_conformance_check_can_fail() -> None:
     )
 
 
-def test_the_operation_inventory_is_exactly_health_and_the_b2_auth_routes() -> None:
+def test_the_operation_inventory_is_exactly_health_and_the_auth_routes() -> None:
     schema = json.loads(COMMITTED.read_text(encoding="utf-8"))
     operations = {(method, path) for path, item in schema["paths"].items() for method in item}
     assert operations == {
@@ -221,6 +221,13 @@ def test_the_operation_inventory_is_exactly_health_and_the_b2_auth_routes() -> N
         ("get", "/v1/auth/session"),
         ("delete", "/v1/auth/session"),
         ("post", "/v1/auth/sessions/revoke-others"),
+        ("post", "/v1/auth/registrations"),
+        ("post", "/v1/auth/email-verifications"),
+        ("post", "/v1/auth/email-verifications/check"),
+        ("post", "/v1/auth/email-verifications/resend"),
+        ("post", "/v1/auth/password-resets"),
+        ("post", "/v1/auth/password-resets/complete"),
+        ("put", "/v1/auth/password"),
     }
 
 
@@ -266,6 +273,16 @@ def test_every_auth_operation_declares_its_security() -> None:
     assert paths["/v1/auth/session"]["get"]["security"] == cookie_or_bearer
     assert paths["/v1/auth/session"]["delete"]["security"] == unsafe
     assert paths["/v1/auth/sessions/revoke-others"]["post"]["security"] == unsafe
+    assert paths["/v1/auth/password"]["put"]["security"] == unsafe
+    for public in (
+        "/v1/auth/registrations",
+        "/v1/auth/email-verifications",
+        "/v1/auth/email-verifications/check",
+        "/v1/auth/email-verifications/resend",
+        "/v1/auth/password-resets",
+        "/v1/auth/password-resets/complete",
+    ):
+        assert paths[public]["post"]["security"] == [], public
     # No compatibility aliases for the B2 draft paths.
     assert "/v1/auth/sign-out" not in paths
     assert "/v1/auth/sign-out-other-sessions" not in paths
@@ -284,3 +301,66 @@ def test_no_response_schema_exposes_a_session_token_hash() -> None:
     android = _document()["components"]["schemas"]["AndroidSignInResponse"]["properties"]
     web = _document()["components"]["schemas"]["WebSignInResponse"]["properties"]
     assert "token" in android and "token" not in web
+
+
+# ------------------------------------------------------------- T3 B3 contracts
+
+
+def test_b3_status_codes_and_bodies() -> None:
+    paths = _document()["paths"]
+    for accepted in (
+        "/v1/auth/registrations",
+        "/v1/auth/email-verifications/resend",
+        "/v1/auth/password-resets",
+    ):
+        responses = paths[accepted]["post"]["responses"]
+        assert set(responses) == {"202", "422", "default"}, accepted
+        schema = responses["202"]["content"]["application/json"]["schema"]
+        assert schema == {"$ref": "#/components/schemas/Accepted"}
+    for no_content, method in (
+        ("/v1/auth/email-verifications", "post"),
+        ("/v1/auth/email-verifications/check", "post"),
+        ("/v1/auth/password-resets/complete", "post"),
+        ("/v1/auth/password", "put"),
+    ):
+        responses = paths[no_content][method]["responses"]
+        assert set(responses) == {"204", "422", "default"}, no_content
+        assert "content" not in responses["204"]
+
+
+def test_b3_request_bodies_mark_secrets_as_passwords() -> None:
+    schemas = _document()["components"]["schemas"]
+    for model, secret_fields in {
+        "TokenRequest": {"token"},
+        "PasswordCreation": {"token", "password"},
+        "PasswordResetCompletion": {"token", "password"},
+        "PasswordChangeRequest": {"current_password", "new_password"},
+    }.items():
+        properties = schemas[model]["properties"]
+        for name in secret_fields:
+            assert properties[name]["format"] == "password", (model, name)
+            assert properties[name]["writeOnly"] is True, (model, name)
+        assert schemas[model]["additionalProperties"] is False
+
+
+def test_registration_takes_an_email_address_and_nothing_else() -> None:
+    """No password before the emailed link proves control of the address (account
+    pre-hijacking): the only body with a verification token and a password is the creation."""
+    document = _document()
+    schemas = document["components"]["schemas"]
+
+    def body(path: str) -> Any:
+        content = document["paths"][path]["post"]["requestBody"]["content"]
+        return schemas[content["application/json"]["schema"]["$ref"].rsplit("/", 1)[1]]
+
+    registration = body("/v1/auth/registrations")
+    assert set(registration["properties"]) == {"email"}
+    assert registration["additionalProperties"] is False
+    assert set(body("/v1/auth/email-verifications/check")["properties"]) == {"token"}
+    assert set(body("/v1/auth/email-verifications")["required"]) == {"token", "password"}
+
+
+def test_no_token_digest_seed_or_hash_appears_in_any_schema() -> None:
+    text = COMMITTED.read_text(encoding="utf-8")
+    for forbidden in ("token_hash", "seed", "password_hash", "subject_hmac"):
+        assert forbidden not in text, forbidden

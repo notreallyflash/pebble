@@ -45,6 +45,7 @@ from app.errors import database_error_summary
 logger = logging.getLogger("pebble.db")
 
 AUTH_STATE: Final = "pebble.auth_state"
+AFTER_COMMIT: Final = "pebble.after_commit"
 
 
 class DatabaseNotReadyError(RuntimeError):
@@ -89,6 +90,12 @@ def _authenticate(session: Session, check: CredentialCheck) -> AuthState:
     return AuthState(session=found)
 
 
+def after_commit(session: Session, callback: Callable[[], None]) -> None:
+    """Run ``callback`` once the request transaction has committed (never on rollback).
+    Used for security events, which must describe committed facts only."""
+    session.info.setdefault(AFTER_COMMIT, []).append(callback)
+
+
 def auth_state(session: Session) -> AuthState:
     state = session.info.get(AUTH_STATE)
     return state if isinstance(state, AuthState) else AuthState()
@@ -108,6 +115,8 @@ def request_session(
             # Last statement before commit: after any account lock the endpoint took.
             refresh_session(session.connection(), state.session)
         session.commit()
+        for callback in session.info.pop(AFTER_COMMIT, ()):
+            callback()
     except BaseException:
         _rollback_quietly(session)
         raise

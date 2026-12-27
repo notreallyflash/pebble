@@ -13,6 +13,9 @@ for another even if two of them were ever computed with the same key.
   token changes, and needs no storage.
 * Rate-limit subjects (O7): ``HMAC(rate_limit_key, kind, value)``; raw emails and IP addresses
   are never stored.
+* Security-event IP identifiers (O17): a 64-bit prefix of ``HMAC(rate_limit_key, ip)`` under
+  its own label. The rate-limit key's purpose is pseudonymising subjects; the label keeps the
+  logged identifier unrelated to any stored subject HMAC.
 
 The functions take raw key bytes (``app.config.decode_key``) and never log anything.
 """
@@ -40,6 +43,7 @@ SUBJECT_KINDS: Final[frozenset[str]] = frozenset({"email", "ip", "email_ip", "ac
 _EMAIL_TOKEN_LABEL: Final = b"pebble/email-token/v1"
 _CSRF_LABEL: Final = b"pebble/csrf/v1"
 _SUBJECT_LABEL: Final = b"pebble/rate-limit-subject/v1"
+_EVENT_IP_LABEL: Final = b"pebble/event-ip/v1"
 
 
 def _encode(raw: bytes) -> str:
@@ -105,3 +109,8 @@ def subject_digest(key: bytes, kind: SubjectKind, value: str) -> bytes:
     if kind not in SUBJECT_KINDS:
         raise ValueError("unknown rate-limit subject kind")
     return _hmac(key, _SUBJECT_LABEL, kind.encode("ascii"), value.encode("utf-8"))
+
+
+def event_ip_identifier(key: bytes, ip: str) -> str:
+    """Pseudonymous identifier of a client IP (or /64 subject) for security events."""
+    return _hmac(key, _EVENT_IP_LABEL, ip.encode("utf-8"))[:8].hex()
