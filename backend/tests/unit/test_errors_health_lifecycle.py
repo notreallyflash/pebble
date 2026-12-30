@@ -83,7 +83,7 @@ def assert_problem(response: Any, status: int, slug: str) -> dict[str, Any]:
 
 
 def test_unknown_route_is_a_404_problem_that_does_not_reflect_the_path() -> None:
-    response = client().get(f"/v1/invitations/{SENTINEL}")
+    response = client().get(f"/v1/unknown/{SENTINEL}")
     assert_problem(response, 404, "not-found")
 
 
