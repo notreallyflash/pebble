@@ -363,3 +363,9 @@ Stage 1 of H2 is done, and the product owner settled the gaps found while review
 - **Operator alerts:** Stage 2 stores a durable alert; Stage 6 delivers it. A stored alert is not a working alert, so digest delivery and its retry policy stay disabled in production until notification has been verified. This does not restrict Stage 2 work, private CI or staging tests. Delivery is off by default (`SECURITY_DIGEST_DELIVERY_ENABLED`); the new `staging` environment may turn it on. In staging, every outgoing email of any kind goes only to an allowlist of test recipients, and no credentials, keys or secrets are shared with production.
 - **Remembered devices (Stage 4):** the server marks a stored request after checking the device token, and never trusts a client value. Android receives a new token and its issue number in a `200` JSON response; Web receives the cookie.
 - **Stages:** IP limits for links and email requests are in Stage 2, those for sign-in in Stage 3. Application-side ingress verification is now Stage 7, before the staging proof (Stage 8).
+
+## 2026-12-30 — T3 signed off locally; M4 foundation is next
+
+- **T3:** signed off locally at `a0c2c93` after a bounded review. Not pushed or merged. The database and integration suites still have to pass in CI on the merged candidate ([sign-off](../architecture/architecture-transition-2026-12-08.md#t3-local-sign-off-2026-12-30)).
+- **H2** and the other known security findings are [release requirements](../architecture/architecture-transition-2026-12-08.md#release-requirements-carried-out-of-t3), not conditions for starting M4.
+- **Order:** the M4 foundation (spaces and membership) follows T3 directly. T4–T6 are postponed until something depends on them.
