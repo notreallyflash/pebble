@@ -274,3 +274,98 @@ Transition phase T1 was implemented on `m4/preparation`. Awaiting a green GitHub
 - The identity-isolation integration test is deterministic: it pins one of PgBouncer's two server connections, proves reuse of the other, then checks isolation.
 
 **Not changed:** no Alembic revision, table or migration; the persistent `pebble-local` volume (no reset, migrate, down or up); `supabase/`, `backend/.env.local`, the A3 archive, `m4/preparation` and the T1 backup ref; no hosted resources.
+
+## 2026-12-09 — T2 accepted; T3 authentication approved; B1 accepted; B2 implemented locally
+
+**T2 accepted.** PR #10 was merged into `main` with merge commit `f90c1d6` after green GitHub CI runs 48261441703 (PR) and 48262952369 (`main`).
+
+**T3 decisions (product owner, 2026-12-09):** O1–O9, O17 (events), O19, O20, the architecture decisions N1–N7 and security corrections A–E, recorded in the [transition record, §10](../architecture/architecture-transition-2026-12-08.md#10-outstanding-technical-decisions). A branch ruleset for `main` requiring both CI jobs was accepted as a recommendation and will be applied only after separate approval.
+
+**B1 implemented on `t3/auth-foundation` (uncommitted, awaiting review):** see [T3 status](../architecture/architecture-transition-2026-12-08.md#t3-status-2026-12-09).
+- Alembic revision `9dc99c11277d`: six `app_auth` tables with exact runtime grants, applied to the local database with the authorised `npm run db:migrate` (forward only; the volume was kept).
+- Authentication primitives in `backend/app/auth/` and three required authentication keys; the local runner generates and passes them.
+- Dependencies: `argon2-cffi`, `email-validator` and `httpx` (now runtime).
+- Documentation: the T2 status was corrected everywhere it still said "awaiting review".
+- B1 review correction: email addresses are no longer trimmed; surrounding whitespace and control or format characters are refused, NFC is the only transformation, and case, dots and plus-tags are kept as submitted.
+- B1 accepted: committed as `6091fe8` on `t3/auth-foundation`; draft PR #11 (stays draft until B4); GitHub CI run 48280171689 green.
+- B2 (sessions, identity and transport), reviewed and committed on `t3/auth-foundation` (draft PR #11): Web and Android sign-in routes, current session (`GET /v1/auth/session`), sign-out (`DELETE /v1/auth/session`) and revoking other sessions (`POST /v1/auth/sessions/revoke-others`), the approved preflight paths, restored in the B2 review without aliases; cookie and bearer separation; Origin, Sec-Fetch-Site and CSRF checks; exact-origin CORS (`PEBBLE_WEB_ORIGINS`); in-transaction session lookup and identity binding replacing the T2 placeholder; sliding idle expiry and the 10-session cap; the three-transaction sign-in with the final re-check under the account lock. A concurrency test found and the fix removed a snapshot defect in that re-check (see the transition record). The documented local server command now disables proxy headers. An independent review found no blocker; its four findings (refresh lock order, cap overwriting a concurrent sign-out, IPv6 rate-limit subjects per /64, the orphaned previous Web session) are fixed with tests shown to fail without the fixes.
+- B2 accepted: committed as `bd2ff29`; GitHub CI run 48291330738 green.
+- B3 (registration, verification, password lifecycle and email outbox), implemented on `t3/auth-foundation`, awaiting review; its durable-intake revision is not yet applied, so the database tests that depend on it have not run: see [T3 status](../architecture/architecture-transition-2026-12-08.md#t3-status-2026-12-09).
+  - Routes `POST /v1/auth/registrations`, `/email-verifications`, `/email-verifications/resend`, `/password-resets`, `/password-resets/complete` and `PUT /v1/auth/password`; public routes refuse any `Authorization` header.
+  - Single-use email tokens with superseding; reset completion and password change under the account lock, with no connection held during hashing.
+  - Transactional email outbox with a dispatcher in the background worker (leases, `SKIP LOCKED`, backoff, refusals, at-least-once), SMTP delivery tested end to end with Mailpit; the bounded maintenance pass (O20); security events (O17).
+  - Durable intake (decisions D1 to D4, 2026-12-09): registration, verification resend and reset request store the request in `app_auth.auth_requests` and answer `202` only after the commit (`500` if it fails), with no account lookup; the background worker does the account work in one transaction that also completes the request, retries under guarded leases, and gives up after 10 attempts. Requests are deleted when processed, given up or 24 hours old, each failure recorded by an `auth.request.failed` event; the runtime cannot update a stored address or hash. The worker runs by default, also without SMTP; only the test environment may disable it.
+  - Timing measured with production Argon2id: the existing-address registration and known-address reset paths were distinguishable at service level. Timing over HTTP with durable intake is not yet measured. (Historical: an interim mitigation with FastAPI background tasks was replaced before acceptance because an accepted request could be lost.)
+  - Fixed during B3: maintenance batches and the outbox claim could exceed their batch size (a plan re-running a `LIMIT … SKIP LOCKED` subquery); each batch is now chosen once in a `MATERIALIZED` CTE.
+  - New revision `3d86e34029a5` (`app_auth.auth_requests`, written and not yet applied); settings `PEBBLE_AUTH_WORKER_ENABLED` and `PEBBLE_ENVIRONMENT`. `db:test` also requires Mailpit. No new dependency, no hosted resource.
+
+## 2026-12-10 — T3 B3: migration applied locally, local acceptance run, documentation reconciled
+
+B3 remains uncommitted on `t3/auth-foundation` and awaits review; draft PR #11 still ends at B2 (`bd2ff29`). Full record: [B3 verification state](../architecture/architecture-transition-2026-12-08.md#b3-verification-state-2026-12-10).
+
+- **Migration:** revision `3d86e34029a5` (parent `9dc99c11277d`) applied to `pebble-local` with `npm run db:migrate`. Not yet run in CI; no hosted database exists.
+- **Acceptance groups:** A–E passed (254 tests). F then failed one of its 16 tests, because the Mailpit test needs the background worker that the shared test settings turn off. After that test was corrected, F–H passed (36). The total, 290, is not one run: A–E were not rerun after the correction, and no group has been rerun since the latest change to the integration suite's redaction hooks ([sequence](../architecture/architecture-transition-2026-12-08.md#b3-acceptance-sequence)).
+- **Not yet run:** response-time parity over HTTP, and the full `npm run db:test` run (an earlier stall is undiagnosed). The database suite's failure output is not redacted yet ([handling test output](../../tests/README.md#handling-test-output)).
+- **Documentation corrected:** stale T2 and T3 statuses; "not yet applied" and "planned" statements about B3; values still marked open although decided on 2026-12-09; the seventh `app_auth` table in the database design; `pebble_backend`'s `USAGE` on `public` (present since T1, omitted from §5.1); and the profile, which registration creates from M4, not T3.
+
+## 2026-12-11 — T3 B3: generic refusal for unverified sign-ins
+
+- **Decision changed ([§6.1](../architecture/architecture-transition-2026-12-08.md#61-accounts-credentials-and-profiles)):** the correct password of an unverified account now gets the same generic `401 invalid-credentials` as every other refused sign-in, instead of `403 email-not-verified`. Registering an address and then signing in with the same password revealed whether the address already had an account.
+- Tests updated and added; not yet run. Like the rest of B3, uncommitted and awaiting review.
+
+## 2026-12-27 — T3 B3: verify the email first, then create the password
+
+- **Decision changed ([§6.1](../architecture/architecture-transition-2026-12-08.md#61-accounts-credentials-and-profiles)):** registration takes only an email address, and the account's first password is chosen through the emailed link. Before, someone could register another person's address with a password of their own, and the owner's click on the genuine link activated it (account pre-hijacking).
+- **API:** `POST /v1/auth/registrations` accepts only `email`; `POST /v1/auth/email-verifications` takes the token and the new password; new `POST /v1/auth/email-verifications/check` says whether a link can be used (`204` or the generic `400`), consumes nothing and never returns the address.
+- **Database:** new forward-only revision `7c1f0b9a52de` (parent `3d86e34029a5`) removes `password_hash` and its two checks from `app_auth.auth_requests`. **Not applied to any persistent database**; tested in private CI (next entry).
+- **Behaviour:** registering a pending address again sends a new link; a reset that creates the first password sends no "password changed" notice; new verification email text.
+- **O20 amended:** unverified accounts are still purged after seven days, but not while a verification link is live and unexpired.
+- **Tests:** the database and integration tests for this change ran in private CI only (next entry). Like the rest of B3, uncommitted and awaiting review.
+
+## 2026-12-27 — T3 B3: full suite passed in private CI
+
+The B3 code and tests, with the generic refusal for unverified sign-ins (2026-12-11) and email-only registration (above), ran in a private copy of the repository with the same `ci.yml`. Its databases are ephemeral: nothing was applied to `pebble-local`, and no hosted database exists. Full record: [B3 verification state](../architecture/architecture-transition-2026-12-08.md#b3-verification-state-2026-12-10).
+
+- **Before email-only registration** (run 52122887946): migrations from empty and stepwise to `3d86e34029a5`, and all 429 database and integration tests after each.
+- **With email-only registration** (run 52126299588): the same to `7c1f0b9a52de`, and all 471 tests after each, the timing tests over real HTTP included.
+- **Tests changed:** the comparison of refused sign-ins now compares Web with Web and Android with Android, and checks the CORS headers that differ between them. New `test_auth_migration_upgrade.py`: a waiting registration and a live verification link survive `7c1f0b9a52de`, and both registrations can be completed.
+- **Still open:** B3 is uncommitted and awaiting review; the full suite and timing tests have not been run locally; a finding on the sign-in rate limits; B4. T3 is not ready for deployment.
+
+## 2026-12-27 — T3: sign-in throttling and recovery design approved (H2, documentation only)
+
+The product owner approved the design that will fix the finding on the sign-in and recovery rate limits (F2). **Approved design, not implemented:** no code, test or migration changed. **F2 stays open** until the design is implemented and validated, and Pebble is not ready for deployment. Full record: [section 6.10](../architecture/architecture-transition-2026-12-08.md#610-sign-in-throttling-and-account-recovery-h2); planned tables: [database design](../architecture/database-design.md#planned-changes-for-h2-approved-design-not-implemented).
+
+- **Password budgets per rolling 24 hours:** 50 refused sign-ins from unknown clients, 50 from remembered devices combined and 20 wrong current passwords; also at most 20 successful password changes. Old-password counters are cleared only in the final transaction of a successful reset or first-time password creation. This deliberately departs from NIST SP 800-63B-4.
+- **Remembered devices** select an attempt budget. They are never an authenticator.
+- **Email:** a new request no longer cancels a live link; one resend per reset link; two reset emails per hour, then one every two hours after six in 24 hours, plus a reserve of four for remembered devices. At most 66 logical events and 45 possibly accepted handoffs per 24 hours, with password notices batched so that no event is dropped. Delivery cannot be guaranteed or counted.
+- **Aliases:** Gmail plus-address and dot variations share recipient quotas. Accounts and stored addresses are never merged or changed, and other providers' addresses are not rewritten.
+- **Ingress (O7, O9, N6):** Cloudflare in front of the API, with authenticated headers that are removed for every Worker request. **Unproven** until its staging tests pass, including tests with deployed Workers; WAF blocking alone is not accepted as proof.
+- **Still open:** how never-verified alias accounts may use a mailbox's shared quota (settled in the next entry); and two separate release requirements, worker blocking and security event logging.
+
+## 2026-12-27 — T3: quotas for shared mailboxes approved (H2, documentation only)
+
+The product owner settled the open item on aliases and corrected the email backlog of the H2 design. **Approved design, not implemented;** F2 stays open and the ingress stays unproven. Full record: [section 6.10](../architecture/architecture-transition-2026-12-08.md#610-sign-in-throttling-and-account-recovery-h2).
+
+- **Separate quotas for each mailbox:** recovery for verified accounts only (unchanged numbers), two canonical and two alias registration emails per 24 hours, and one account-exists notice. Alias registrations can no longer use up the recovery quota. The limit of 45 possibly accepted handoffs is unchanged.
+- **Gmail:** only the exact form without dots or a plus tag has the protected quota. `gmail.com` and `googlemail.com` count as one mailbox. Workspace and other domains are not rewritten, and stored addresses never change.
+- **Fair recovery:** verified accounts that share a mailbox take turns, and waiting requests are stored durably. There is no cap on accounts; the longest wait under constant requests is 120 minutes per account, less 20, so it has no upper limit as accounts are added. Anyone who can open the mailbox can add them, including users of a shared mailbox or someone with compromised access; this availability trade-off is accepted.
+- **Security digest:** one per mailbox, with masked account identifiers, event kinds and times, and no tokens or links. Events are never discarded; retries continue after an alert at 72 hours.
+- **Pending accounts:** a reset request sends the verification link, never a reset link.
+- **Corrected:** 66 logical events is a conservative upper bound for one verified account, not a schedule shown to be reachable. The backlog limit is exactly eight waiting emails per mailbox (three recovery, one canonical and two alias registration, one account-exists, one digest), also after an outage; stored events and recovery turns are separate and not limited by it.
+
+## 2026-12-27 — T3: failing tests for H2 recorded, last design gaps settled (documentation only)
+
+Stage 1 of H2 is done, and the product owner settled the gaps found while reviewing the tests. **Approved design, not implemented;** F2 stays open, the ingress stays unproven and Pebble is not ready for deployment. Full record: [section 6.10](../architecture/architecture-transition-2026-12-08.md#610-sign-in-throttling-and-account-recovery-h2); planned tables: [database design](../architecture/database-design.md#planned-changes-for-h2-approved-design-not-implemented).
+
+- **Stage 1 (tests only, private CI run 52152444393):** 42 new tests fail as expected, 5 controls pass, and all 471 existing database and integration tests pass. The stepwise migration and the second test pass were skipped because the first pass failed. The branch is deliberately red and must not be merged into the private `main`.
+- **Links:** a valid, unexpired link keeps working from an IP address that has used up its invalid-link limit. Checking a link uses none of its 20 submissions an hour; each submission atomically reserves one. When submissions of one link race, one succeeds; the others get `400` and use a slot, but do not count as invalid links. A submission answered with `503` gets its slot back if the server can confirm that it was not processed; after a crash with an unknown outcome the slot stays used.
+- **Digest cleanup:** deleting an email never deletes a security event. An `uncertain` or permanently failed digest is kept as a minimal record until seven days after its events have been reported or an operator has closed them. The record stops the same notification from being generated again, and closing an event never marks it as delivered. Only a new event or an operator's requeue starts a new digest, which takes all outstanding events that are not closed and supersedes the earlier digest.
+- **Operator alerts:** Stage 2 stores a durable alert; Stage 6 delivers it. A stored alert is not a working alert, so digest delivery and its retry policy stay disabled in production until notification has been verified. This does not restrict Stage 2 work, private CI or staging tests. Delivery is off by default (`SECURITY_DIGEST_DELIVERY_ENABLED`); the new `staging` environment may turn it on. In staging, every outgoing email of any kind goes only to an allowlist of test recipients, and no credentials, keys or secrets are shared with production.
+- **Remembered devices (Stage 4):** the server marks a stored request after checking the device token, and never trusts a client value. Android receives a new token and its issue number in a `200` JSON response; Web receives the cookie.
+- **Stages:** IP limits for links and email requests are in Stage 2, those for sign-in in Stage 3. Application-side ingress verification is now Stage 7, before the staging proof (Stage 8).
+
+## 2026-12-30 — T3 signed off locally; M4 foundation is next
+
+- **T3:** signed off locally at `a0c2c93` after a bounded review. Not pushed or merged. The database and integration suites still have to pass in CI on the merged candidate ([sign-off](../architecture/architecture-transition-2026-12-08.md#t3-local-sign-off-2026-12-30)).
+- **H2** and the other known security findings are [release requirements](../architecture/architecture-transition-2026-12-08.md#release-requirements-carried-out-of-t3), not conditions for starting M4.
+- **Order:** the M4 foundation (spaces and membership) follows T3 directly. T4–T6 are postponed until something depends on them.

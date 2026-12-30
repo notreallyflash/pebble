@@ -26,14 +26,15 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from psycopg import sql
-from pydantic import SecretStr
-from sqlalchemy import URL, Engine, make_url, text
+from sqlalchemy import URL, Engine, create_engine, make_url, text
+from sqlalchemy.pool import NullPool
 
 from app.config import Settings
-from app.db.identity import VerifiedIdentity, get_verified_identity
 from app.db.session import DbSession
 from app.errors import PROBLEM_MEDIA_TYPE, Problem
 from app.main import create_app
+from tests.auth_support import delete_accounts, insert_account, issue_session
+from tests.settings_support import make_settings
 
 USER = UUID("0b7c5a3e-2d41-4f7e-8f2a-6c9d1e3b5a77")
 
@@ -159,17 +160,39 @@ def test_runtime_requests_use_pebble_backend_through_pgbouncer(
 
 
 PGBOUNCER_INI = Path(__file__).resolve().parents[3] / "infra" / "local" / "pgbouncer.ini"
-OTHER_USER = UUID("5f1d2c3b-4a59-4e68-9d7c-8b6a5f4e3d21")
+
+
+@pytest.fixture
+def two_signed_in_accounts(app_database_url: str) -> Iterator[list[tuple[UUID, str]]]:
+    """Two verified accounts, each with a live Android session (bearer token)."""
+    engine = create_engine(
+        app_database_url, poolclass=NullPool, connect_args={"prepare_threshold": None}
+    )
+    accounts: list[tuple[UUID, str]] = []
+    try:
+        with engine.begin() as connection:
+            for _ in range(2):
+                account_id = insert_account(connection)
+                accounts.append((account_id, issue_session(connection, account_id, "android")))
+        yield accounts
+    finally:
+        delete_accounts(engine, [account_id for account_id, _ in accounts])
+        engine.dispose()
 
 
 def test_identity_is_transaction_local_on_a_proven_reused_server_session(
-    app_database_url: str,
+    app_database_url: str, two_signed_in_accounts: list[tuple[UUID, str]]
 ) -> None:
     """Deterministic: one of PgBouncer's two server connections is pinned by an open, read-only
     runtime transaction, so every application request MUST run on the other one. The test
     first proves that every request ran on that single reused backend, then that a backend
     which just served one identity shows no identity (or another identity) afterwards.
+
+    Identities come from real sessions (T3 B2): each request presents a bearer token, the
+    request transaction looks it up and binds the account, exactly as in production.
     """
+    (user, user_token), (other_user, other_token) = two_signed_in_accounts
+    tokens = {user: user_token, other_user: other_token}
     pooler = configparser.ConfigParser()
     pooler.read_string(PGBOUNCER_INI.read_text(encoding="utf-8"))
     # The construction relies on exactly two server connections for the database.
@@ -183,20 +206,16 @@ def test_identity_is_transaction_local_on_a_proven_reused_server_session(
         pinned_pid = pinned.execute("SELECT pg_catalog.pg_backend_pid()").fetchone()
         assert pinned_pid is not None  # the transaction stays open: this server is taken
 
-        settings = Settings(database_url=SecretStr(app_database_url), db_pool_size=1)
+        settings = make_settings(app_database_url, db_pool_size=1)
         app = probe_app(settings)
-        sequence = [USER, None, None, OTHER_USER, None, USER, None]
+        sequence = [user, None, None, other_user, None, user, None]
         seen: list[dict[str, Any]] = []
         with TestClient(app) as client:
             for identity in sequence:
-                if identity is None:
-                    app.dependency_overrides.clear()
-                else:
-                    app.dependency_overrides[get_verified_identity] = lambda value=identity: (
-                        VerifiedIdentity(value)
-                    )
-                seen.append(client.get("/_probe/identity").json())
-            app.dependency_overrides.clear()
+                headers = (
+                    {} if identity is None else {"Authorization": f"Bearer {tokens[identity]}"}
+                )
+                seen.append(client.get("/_probe/identity", headers=headers).json())
     finally:
         pinned.rollback()
         pinned.close()
@@ -216,7 +235,7 @@ def test_identity_is_transaction_local_on_a_proven_reused_server_session(
 
 
 def test_identity_headers_and_parameters_are_ignored(client: TestClient) -> None:
-    """In T2 no identity source exists, so this cannot fail yet; it guards T3's authentication."""
+    """Only a live session is an identity source (T3 B2); user IDs in a request never are."""
     client.cookies.set("user_id", str(USER))
     body = client.get(
         "/_probe/identity",
@@ -248,9 +267,7 @@ def test_lock_timeout_is_a_safe_503_problem(client: TestClient, owner_engine: En
 
 
 def test_pool_checkout_timeout_is_a_safe_503_problem(app_database_url: str) -> None:
-    settings = Settings(
-        database_url=SecretStr(app_database_url), db_pool_size=1, db_pool_timeout_seconds=0.5
-    )
+    settings = make_settings(app_database_url, db_pool_size=1, db_pool_timeout_seconds=0.5)
     app = probe_app(settings)
     with TestClient(app, raise_server_exceptions=False) as client:
         engine: Engine = app.state.engine

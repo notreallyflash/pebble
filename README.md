@@ -54,7 +54,7 @@ Users have a private personal space and can create or join family spaces. Each s
 | API contract | OpenAPI |
 | Product design | Figma |
 
-Approved on 2026-12-08, replacing Supabase Auth, Supabase PostgreSQL, Supabase CLI migrations and Next.js; see the [architecture transition record](docs/architecture/architecture-transition-2026-12-08.md). **Transition phase T1 was accepted and merged on 2026-12-09 (PR #9):** the local PostgreSQL 17, PgBouncer and Mailpit stack, role bootstrap, the Alembic baseline, the pytest database suite and a minimal CI workflow ([T1 status](docs/architecture/architecture-transition-2026-12-08.md#t1-status-2026-12-08)). **Transition phase T2, the FastAPI backend foundation, is implemented locally and awaiting review and a GitHub CI run** ([T2 status](docs/architecture/architecture-transition-2026-12-08.md#t2-status-2026-12-09)). First-party authentication, application tables, the Web and Android apps and all hosting are not implemented yet.
+Approved on 2026-12-08, replacing Supabase Auth, Supabase PostgreSQL, Supabase CLI migrations and Next.js; see the [architecture transition record](docs/architecture/architecture-transition-2026-12-08.md). **Transition phase T1 was accepted and merged on 2026-12-09 (PR #9):** the local PostgreSQL 17, PgBouncer and Mailpit stack, role bootstrap, the Alembic baseline, the pytest database suite and a minimal CI workflow ([T1 status](docs/architecture/architecture-transition-2026-12-08.md#t1-status-2026-12-08)). **Transition phase T2, the FastAPI backend foundation, was accepted and merged on 2026-12-09 (PR #10)** ([T2 status](docs/architecture/architecture-transition-2026-12-08.md#t2-status-2026-12-09)). **Transition phase T3, first-party authentication, is in progress:** the backend sign-in and session batches (B1, B2) are accepted, and registration, verification and password reset (B3) are implemented locally and awaiting review ([T3 status](docs/architecture/architecture-transition-2026-12-08.md#t3-status-2026-12-09)). Application tables, the Web and Android apps and all hosting are not implemented yet.
 
 ## Repository structure
 
@@ -79,7 +79,7 @@ pebble/
 └── supabase/      # retired (stage A2 local Supabase); removed in transition phase T4
 ```
 
-Pebble is a single monorepo. From 2026-12-08, database changes are made only through forward-only Alembic migrations ([system architecture](docs/architecture/system-architecture.md#database-migrations)). The local stack, the Alembic baseline and the database suite were added in transition phase T1 (accepted); the backend foundation was added in T2 (awaiting review), and the Web and Android projects in T6 ([transition plan](docs/architecture/architecture-transition-2026-12-08.md#12-phased-implementation-plan)).
+Pebble is a single monorepo. From 2026-12-08, database changes are made only through forward-only Alembic migrations ([system architecture](docs/architecture/system-architecture.md#database-migrations)). The local stack, the Alembic baseline and the database suite were added in transition phase T1 (accepted); the backend foundation was added in T2 (accepted), authentication in T3 (in progress), and the Web and Android projects in T6 ([transition plan](docs/architecture/architecture-transition-2026-12-08.md#12-phased-implementation-plan)).
 
 ## Project documentation
 
@@ -120,7 +120,7 @@ Pebble is a single monorepo. From 2026-12-08, database changes are made only thr
 
 ## Current status
 
-**Product definition (M1) drafted; UX structure and low-fidelity flows (M2) complete, approved on 2026-12-07 with the UX review gate passed; M4 backend and data foundation preparation started.** See [milestones](docs/planning/milestones.md) for the planned order.
+**Product definition (M1) drafted; UX structure and low-fidelity flows (M2) complete, approved on 2026-12-07 with the UX review gate passed; M4 backend and data foundation preparation in progress.** See [milestones](docs/planning/milestones.md) for the planned order.
 
 The product vision, working PRD, personas, journeys, information architecture, design direction, approved architecture and technical decisions, and roadmap are documented.
 
@@ -131,7 +131,7 @@ The product vision, working PRD, personas, journeys, information architecture, d
 
 See [Findings, round 1](docs/research/findings-round-1.md).
 
-Decisions to date (family-space scope, milestones, domain rules, technical foundation and the Android-led development strategy) are recorded in the [PRD](docs/product/product-requirements.md), [technical decisions](docs/architecture/technical-decisions.md) and [changelog](docs/planning/changelog.md). M2 was approved on 2026-12-07 after the final review of the five integrated core flows, which passed the [UX review gate](docs/design/user-flows.md#ux-review-gate). On 2026-12-08 the technology stack was changed to Neon PostgreSQL, SQLAlchemy, Alembic, first-party authentication and a Vite + React Web companion; domain rules are unchanged. Next steps: the [transition phases](docs/architecture/architecture-transition-2026-12-08.md#12-phased-implementation-plan) (local PostgreSQL and Alembic, backend skeleton, authentication, Supabase retirement, CI, client scaffolds), then the M4 identity and space foundation; financial schema and endpoints follow in M5. High-fidelity design (M3) follows core finance (M5) and comes before the client applications (M7), using the approved [rollout plan](docs/design/visual-direction-v2-rollout-plan.md). A second research round with couples and households is recommended.
+Decisions to date (family-space scope, milestones, domain rules, technical foundation and the Android-led development strategy) are recorded in the [PRD](docs/product/product-requirements.md), [technical decisions](docs/architecture/technical-decisions.md) and [changelog](docs/planning/changelog.md). M2 was approved on 2026-12-07 after the final review of the five integrated core flows, which passed the [UX review gate](docs/design/user-flows.md#ux-review-gate). On 2026-12-08 the technology stack was changed to Neon PostgreSQL, SQLAlchemy, Alembic, first-party authentication and a Vite + React Web companion; domain rules are unchanged. Next steps: the remaining [transition phases](docs/architecture/architecture-transition-2026-12-08.md#12-phased-implementation-plan) (the rest of authentication, Supabase retirement, CI expansion, client scaffolds), then the M4 identity and space foundation; financial schema and endpoints follow in M5. High-fidelity design (M3) follows core finance (M5) and comes before the client applications (M7), using the approved [rollout plan](docs/design/visual-direction-v2-rollout-plan.md). A second research round with couples and households is recommended.
 
 Planning documents contain hypotheses and proposed decisions. Where research evidence exists it is labelled; everything else remains an assumption to be revised as evidence is collected.
 

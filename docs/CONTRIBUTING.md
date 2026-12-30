@@ -18,7 +18,7 @@ One monorepo ([system architecture](architecture/system-architecture.md#reposito
 
 | Folder | Contents | Status |
 |---|---|---|
-| `backend/` | Python / FastAPI service: `app/`, Alembic (`alembic.ini`, `migrations/`), `tests/unit/`, `tests/integration/`, `tests/database/` | Alembic baseline, `pyproject.toml`/`uv.lock` and the database suite from T1; application skeleton (`app/`) in T2 (the uncommitted A3 skeleton is archived and superseded) |
+| `backend/` | Python / FastAPI service: `app/`, Alembic (`alembic.ini`, `migrations/`), `tests/unit/`, `tests/integration/`, `tests/database/` | Alembic baseline, `pyproject.toml`/`uv.lock` and the database suite from T1; application foundation (`app/`) in T2; authentication (`app/auth/`) in T3, in progress (the uncommitted A3 skeleton is archived and superseded) |
 | `web/` | Vite / React / TypeScript Web companion (Next.js superseded 2026-12-08) | Placeholder; scaffolded in transition phase T6 |
 | `android/` | Kotlin / Jetpack Compose Android app | Placeholder; scaffolded in transition phase T6 |
 | `supabase/` | Supabase CLI configuration and SQL migrations | **Retired 2026-12-08**; frozen until removal in transition phase T4; see [supabase/README.md](../supabase/README.md) |
@@ -63,7 +63,7 @@ uv sync --locked --project backend   # once, and after dependency changes
 npm run db:up          # create missing local secrets, check ports, start the stack and wait until healthy
 npm run db:bootstrap   # roles, schemas, citext, timeouts and passwords (safe to re-run)
 npm run db:migrate     # Alembic upgrade to head as pebble_owner over the direct port
-npm run db:test        # restarts PgBouncer, then runs the pytest database and isolation suite
+npm run db:test        # restarts PgBouncer, then runs the pytest database and integration suites
 ```
 
 | Script | What it does |
@@ -73,7 +73,7 @@ npm run db:test        # restarts PgBouncer, then runs the pytest database and i
 | `db:status`, `db:logs` | Container state; the last 200 log lines (`npm run db:logs -- pgbouncer` for one service) |
 | `db:bootstrap` | Runs [`infra/db/bootstrap-roles.sql`](../infra/db/bootstrap-roles.sql) as the platform administrator, sets the role passwords, syncs the PgBouncer auth file and restarts PgBouncer |
 | `db:migrate` | `alembic upgrade heads`, then checks that the database is at head. `-- --stepwise` upgrades one revision at a time |
-| `db:test` | **Restarts the PgBouncer container** (open pooled connections are dropped; data is untouched) so every pooled server session is new, then runs `backend/tests/database/` |
+| `db:test` | **Restarts the PgBouncer container** (open pooled connections are dropped; data is untouched) so every pooled server session is new, then runs `backend/tests/database/` and `backend/tests/integration/`. Needs PostgreSQL, PgBouncer and Mailpit running |
 | `db:check` | Stack healthy, database at head, then `db:test` (so it also restarts PgBouncer). It never resets or changes data |
 | `db:reset` | **Destructive.** See [Resetting](#resetting-the-local-database) |
 | `lint` | `ruff format --check`, `ruff check` and `mypy --strict` (backend and `infra/local`) |
@@ -81,10 +81,13 @@ npm run db:test        # restarts PgBouncer, then runs the pytest database and i
 
 #### Local credentials
 
-- `db:up` creates `infra/local/.secrets/` (Git-ignored), with random 256-bit passwords from Python's `secrets` module for the local administrator (`postgres`), `pebble_owner` and `pebble_backend`, plus `pgbouncer/userlist.txt`. Files are created only when missing and are **reused across restarts and resets**; nothing rotates them automatically. On Windows the folder is limited to your account and SYSTEM; elsewhere it is mode `0700`.
+- `db:up` creates `infra/local/.secrets/` (Git-ignored), with random 256-bit passwords from Python's `secrets` module for the local administrator (`postgres`), `pebble_owner` and `pebble_backend`, plus `pgbouncer/userlist.txt`. From T3 it also holds the application's three authentication keys (`rate_limit_hmac_key`, `email_token_key`, `csrf_key`), which the runner passes to the test process as `PEBBLE_*` variables. Files are created only when missing and are **reused across restarts and resets**; nothing rotates them automatically. On Windows the folder is limited to your account and SYSTEM; elsewhere it is mode `0700`.
 - No password appears in Git, in SQL files, on a command line, in container environment variables or in output. PostgreSQL reads the administrator password through a Compose file secret (`POSTGRES_PASSWORD_FILE`).
 - Role passwords are set with psql's `\password` (libpq computes the SCRAM-SHA-256 verifier) inside the postgres container, with statement logging off. The stored `pebble_backend` verifier is then copied unchanged into PgBouncer's auth file. Only `pebble_backend` is listed there, so `pebble_owner` cannot connect through PgBouncer.
-- To use a credential yourself (for example with a GUI client on port 56432), read it from the file. Do not paste it into scripts, issues or chat. To rotate a local credential, delete its file, then run `npm run db:up` and `npm run db:bootstrap`.
+- To use a credential yourself (for example with a GUI client on port 56432), read it from the file. Do not paste it into scripts, issues or chat.
+- **Rotating an application role's password** (`pebble_owner` or `pebble_backend`): delete only that role's file, run `npm run db:up` to generate a new one, then `npm run db:bootstrap`, which sets the role's password from its file. For `pebble_backend` the bootstrap also updates PgBouncer's auth file and restarts PgBouncer. Until it finishes, that role cannot log in with the new file.
+- **The administrator (`postgres`) password is different: do not delete its file to rotate it.** PostgreSQL reads that file only when it initialises an empty data volume, and neither `db:up` nor `db:bootstrap` changes the stored password. Deleting the file would only leave it out of step with the database. There is no command for rotating this password.
+- The three authentication keys are not database passwords; [what changing one invalidates](../backend/README.md#authentication-foundation-t3-in-progress) is described with the backend.
 - **Docker Desktop limitation:** the folder's Windows permissions do not carry into containers. Inside them, the mounted administrator password file and the PgBouncer auth file are readable by any process in that container, and Docker Desktop's Linux VM can read them. This is accepted for local development only: Docker access is equivalent to administrator access on the machine, and these credentials exist only for `pebble-local`.
 - `backend/.env.local` belongs to the retired Supabase stack until T4. The new stack does not use it.
 
