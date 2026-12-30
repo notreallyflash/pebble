@@ -74,6 +74,12 @@
 
 ### `wallets`
 - `id`, `space_id`, `name`, `opening_balance` (`NUMERIC(19,4)`, may be negative or zero), `opening_date`, `created_by`, `updated_by`, `archived_at`, `archived_by`, `version`, timestamps, idempotency columns. `UNIQUE (id, space_id)`.
+- **Implemented in M5 slice 1** (revision `a9d4c3f17b62`; creation and editing, not archiving). The idempotency columns are `NOT NULL`: every wallet is created by a request.
+- **Creation** passes the currency gate `app.lock_space_currency(space_id, expected_currency)` first, as described under [`spaces`](#spaces). The function checks active membership before and after taking the lock, returns the stored currency, sets `currency_locked_at` only on a match, and never changes the space `version`.
+- **A wallet implies a locked currency:** the trigger `wallets_write_check` refuses, for every role, a wallet in a space that is archived or whose currency is not locked. A creation path that skips the gate fails.
+- **Permissions:** RLS lets active members read and insert in their own name; the Owner updates any wallet and a Member the ones they created. The same trigger refuses a change of `opening_balance` or `opening_date` by anyone but the Owner.
+- **`opening_date`:** sent by the client as the user's own date and stored as entered; the server applies no clock or time zone to it. Whether a future date is refused is not decided. Its effect on history is still an [open item](#open-items).
+- **Names** need not be unique within a space.
 
 ### `categories`
 - `id`, `space_id`, `kind` (`income` | `expense`), `name`, `archived_at`, `created_by`, `updated_by`, `version`, timestamps, idempotency columns. `UNIQUE (id, space_id)`.
@@ -157,7 +163,7 @@ Composite FKs use the default `MATCH SIMPLE`, so a null `wallet_id`, `destinatio
 
 ## Wallet balances
 
-- **Derived balances are authoritative** ([D5](technical-decisions.md#d5-balances-approved)). A `wallet_balances` view or function computes them, and it excludes soft-deleted rows.
+- **Derived balances are authoritative** ([D5](technical-decisions.md#d5-balances-approved)). A `wallet_balances` view or function computes them, and it excludes soft-deleted rows. **Implemented (M5 slice 1)** as the function `app.wallet_balances(space_id)`, `SECURITY INVOKER`, so row-level security on `wallets` applies. Until transactions exist it returns the opening balance; each later revision that adds a kind of record extends this one function. No column stores a balance.
 - A wallet's balance is:
   - its `opening_balance`
   - plus income with `wallet_id` = the wallet

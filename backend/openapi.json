@@ -733,6 +733,11 @@
             "title": "Created At",
             "type": "string"
           },
+          "currency_locked": {
+            "description": "True once the space has had its first financial record (a wallet included). The currency can then never change; until then the Owner may change it.",
+            "title": "Currency Locked",
+            "type": "boolean"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -772,6 +777,7 @@
           "type",
           "name",
           "primary_currency",
+          "currency_locked",
           "role",
           "archived",
           "version",
@@ -861,6 +867,205 @@
           "errors"
         ],
         "title": "ValidationProblemDetails",
+        "type": "object"
+      },
+      "WalletList": {
+        "properties": {
+          "currency_locked": {
+            "description": "False while the space has no financial record: creating the first wallet then fixes the space's currency for good.",
+            "title": "Currency Locked",
+            "type": "boolean"
+          },
+          "primary_currency": {
+            "title": "Primary Currency",
+            "type": "string"
+          },
+          "total_balance": {
+            "description": "The sum of the wallets that are not archived.",
+            "format": "decimal",
+            "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+            "title": "Total Balance",
+            "type": "string"
+          },
+          "wallets": {
+            "items": {
+              "$ref": "#/components/schemas/WalletView"
+            },
+            "title": "Wallets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "primary_currency",
+          "currency_locked",
+          "total_balance",
+          "wallets"
+        ],
+        "title": "WalletList",
+        "type": "object"
+      },
+      "WalletRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "client_request_id": {
+            "format": "uuid",
+            "title": "Client Request Id",
+            "type": "string"
+          },
+          "expected_primary_currency": {
+            "description": "The space's currency as the client last displayed it. If the space now uses another one, nothing is created (`409 currency-changed`).",
+            "maxLength": 3,
+            "minLength": 3,
+            "title": "Expected Primary Currency",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 400,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "opening_balance": {
+            "description": "What the wallet held on `opening_date`. May be zero or negative.",
+            "format": "decimal",
+            "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+            "title": "Opening Balance",
+            "type": "string"
+          },
+          "opening_date": {
+            "description": "The day the opening balance was true, as the user entered it.",
+            "format": "date",
+            "title": "Opening Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "client_request_id",
+          "name",
+          "opening_balance",
+          "opening_date",
+          "expected_primary_currency"
+        ],
+        "title": "WalletRequest",
+        "type": "object"
+      },
+      "WalletUpdate": {
+        "additionalProperties": false,
+        "description": "Only the fields sent are changed. ``version`` is the one last read.",
+        "properties": {
+          "name": {
+            "maxLength": 400,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "opening_balance": {
+            "format": "decimal",
+            "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+            "title": "Opening Balance",
+            "type": "string"
+          },
+          "opening_date": {
+            "description": "The day the opening balance was true, as the user entered it.",
+            "format": "date",
+            "title": "Opening Date",
+            "type": "string"
+          },
+          "version": {
+            "maximum": 2147483647.0,
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "title": "WalletUpdate",
+        "type": "object"
+      },
+      "WalletView": {
+        "properties": {
+          "archived": {
+            "title": "Archived",
+            "type": "boolean"
+          },
+          "balance": {
+            "description": "Derived from the opening balance and the wallet's records; never stored.",
+            "format": "decimal",
+            "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+            "title": "Balance",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "format": "uuid",
+            "title": "Created By",
+            "type": "string"
+          },
+          "currency": {
+            "description": "The space's currency; every amount here is in it.",
+            "title": "Currency",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "opening_balance": {
+            "format": "decimal",
+            "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+            "title": "Opening Balance",
+            "type": "string"
+          },
+          "opening_date": {
+            "format": "date",
+            "title": "Opening Date",
+            "type": "string"
+          },
+          "space_id": {
+            "format": "uuid",
+            "title": "Space Id",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          },
+          "warnings": {
+            "description": "`negative_balance`: the wallet holds less than zero. Allowed, but worth showing.",
+            "items": {
+              "const": "negative_balance",
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "space_id",
+          "name",
+          "currency",
+          "opening_balance",
+          "opening_date",
+          "balance",
+          "warnings",
+          "created_by",
+          "archived",
+          "version",
+          "created_at"
+        ],
+        "title": "WalletView",
         "type": "object"
       },
       "WebSignInResponse": {
@@ -2439,6 +2644,302 @@
         "summary": "Read Members",
         "tags": [
           "spaces"
+        ]
+      }
+    },
+    "/v1/spaces/{space_id}/wallets": {
+      "get": {
+        "description": "The space's wallets with their balances, oldest first, and whether its currency is\nfixed yet.",
+        "operationId": "read_wallets_v1_spaces__space_id__wallets_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "space_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Space Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetails"
+                }
+              }
+            },
+            "description": "Validation failed"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerToken": []
+          }
+        ],
+        "summary": "Read Wallets",
+        "tags": [
+          "wallets"
+        ]
+      },
+      "post": {
+        "description": "Create a wallet with its opening balance (any member).\n\nThe space's first wallet fixes its currency for good. `409 currency-changed` when the\nspace no longer uses `expected_primary_currency`: nothing is created, and the current\ncurrency is in `primary_currency`.",
+        "operationId": "create_wallet_v1_spaces__space_id__wallets_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "space_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Space Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WalletRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletView"
+                }
+              }
+            },
+            "description": "Repeated request; nothing written"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetails"
+                }
+              }
+            },
+            "description": "Validation failed"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "security": [
+          {
+            "csrfToken": [],
+            "sessionCookie": []
+          },
+          {
+            "bearerToken": []
+          }
+        ],
+        "summary": "Create Wallet",
+        "tags": [
+          "wallets"
+        ]
+      }
+    },
+    "/v1/spaces/{space_id}/wallets/{wallet_id}": {
+      "get": {
+        "description": "One wallet of the space, with its balance.",
+        "operationId": "read_wallet_v1_spaces__space_id__wallets__wallet_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "space_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Space Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "wallet_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Wallet Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetails"
+                }
+              }
+            },
+            "description": "Validation failed"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerToken": []
+          }
+        ],
+        "summary": "Read Wallet",
+        "tags": [
+          "wallets"
+        ]
+      },
+      "patch": {
+        "description": "Rename a wallet (the Owner, or the member who created it) or correct its opening\nbalance and date (Owner only).\n\nA stale `version` is refused with `409 stale-version`.",
+        "operationId": "update_wallet_v1_spaces__space_id__wallets__wallet_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "space_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Space Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "wallet_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Wallet Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WalletUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetails"
+                }
+              }
+            },
+            "description": "Validation failed"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "security": [
+          {
+            "csrfToken": [],
+            "sessionCookie": []
+          },
+          {
+            "bearerToken": []
+          }
+        ],
+        "summary": "Update Wallet",
+        "tags": [
+          "wallets"
         ]
       }
     }

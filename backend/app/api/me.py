@@ -61,6 +61,10 @@ class SpaceView(BaseModel):
     type: Literal["personal", "family"]
     name: str
     primary_currency: str
+    currency_locked: bool = Field(
+        description="True once the space has had its first financial record (a wallet"
+        " included). The currency can then never change; until then the Owner may change it."
+    )
     role: Literal["owner", "member"]
     archived: bool
     version: int

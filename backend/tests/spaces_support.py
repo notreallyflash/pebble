@@ -2,8 +2,8 @@
 
 ``Person`` calls the API as one signed-in user (an Android bearer session, so several people
 share one client without sharing cookies). The runtime role cannot delete spaces, members,
-invitations, audit rows or used profiles, so the cleanup runs as ``pebble_owner`` and removes
-only what belongs to this test's accounts.
+invitations, wallets, audit rows or used profiles, so the cleanup runs as ``pebble_owner`` and
+removes only what belongs to this test's accounts.
 """
 
 from __future__ import annotations
@@ -27,6 +27,7 @@ def delete_spaces_of(owner: Engine, profile_ids: list[uuid.UUID]) -> None:
     with owner.begin() as connection:
         for statement in (
             f"DELETE FROM app.audit_log WHERE space_id IN ({spaces})",  # noqa: S608
+            f"DELETE FROM app.wallets WHERE space_id IN ({spaces})",  # noqa: S608
             f"DELETE FROM app.invitations WHERE space_id IN ({spaces})",  # noqa: S608
             f"DELETE FROM app.space_members WHERE space_id IN ({spaces})",  # noqa: S608
             "DELETE FROM app.spaces WHERE created_by = ANY(:ids)",
@@ -61,6 +62,24 @@ class Person:
         )
         assert response.status_code == 201, response.text
         return str(response.json()["id"])
+
+    def wallet_body(
+        self, name: str = "Everyday", amount: str = "0", currency: str = "EUR"
+    ) -> dict[str, Any]:
+        return {
+            "client_request_id": str(uuid.uuid4()),
+            "name": name,
+            "opening_balance": amount,
+            "opening_date": "2026-12-01",
+            "expected_primary_currency": currency,
+        }
+
+    def wallet(self, space_id: str, name: str = "Everyday", amount: str = "0") -> dict[str, Any]:
+        """A new wallet in an EUR space, as the API returns it."""
+        response = self.post(f"/spaces/{space_id}/wallets", self.wallet_body(name, amount))
+        assert response.status_code == 201, response.text
+        created: dict[str, Any] = response.json()
+        return created
 
     def invite(self, space_id: str, email: str) -> tuple[str, str]:
         """The invitation's ID and its link token."""
