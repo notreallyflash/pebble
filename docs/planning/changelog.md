@@ -369,3 +369,15 @@ Stage 1 of H2 is done, and the product owner settled the gaps found while review
 - **T3:** signed off locally at `a0c2c93` after a bounded review. Not pushed or merged. The database and integration suites still have to pass in CI on the merged candidate ([sign-off](../architecture/architecture-transition-2026-12-08.md#t3-local-sign-off-2026-12-30)).
 - **H2** and the other known security findings are [release requirements](../architecture/architecture-transition-2026-12-08.md#release-requirements-carried-out-of-t3), not conditions for starting M4.
 - **Order:** the M4 foundation (spaces and membership) follows T3 directly. T4–T6 are postponed until something depends on them.
+
+## 2026-12-30 — M4 spaces and membership foundation implemented locally
+
+On the local branch `feat/m4-spaces-foundation`. Not pushed; CI on PostgreSQL 17 with PgBouncer is still required.
+
+- **Built:** profile created with the account; personal space opened after the user chooses a currency; family spaces with one Owner and Members; invitations (create, list, revoke, reissue, view, accept, decline) for the verified invited address; row-level security on every `app` table; audit entries for spaces and invitations.
+- **Isolation tests:** database level (`backend/tests/database/test_space_isolation.py`) and API level (`backend/tests/integration/test_spaces_api.py`, `test_invitations.py`), plus one end-to-end journey (`test_spaces_end_to_end.py`).
+- **Not built yet:** the function that lets members read the activity history (M5; entries are already written). Ownership transfer, removing or leaving, archiving and account deletion stay in M8; categories in M5.
+- **Migration:** `b41c7d2e90fa` also gives every existing account a profile.
+- **Space settings (added afterwards):** the Owner can rename a space and change its currency until its first financial record (`PATCH /v1/spaces/{space_id}`, migration `e2a96f4c81d7`). The database keeps the currency lock permanently. **Unverified until run on PostgreSQL in CI:** the migration, row-level security, trigger and concurrency tests.
+- **Decided by the product owner (2026-12-30):** personal spaces may be renamed by their Owner. The first financial record is the first wallet (even with a zero opening balance), transaction, budget, savings goal or goal contribution; it locks the space's currency permanently. M5 and M6 must set the lock ([D2](../architecture/technical-decisions.md#d2-family-roles-approved), [`spaces`](../architecture/database-design.md#spaces)).
+- **Expected currency, also decided 2026-12-30:** every creation of a monetary object in M5 and M6 must send the currency the client last displayed and is refused with `409 currency-changed` if the space's currency differs, also after the currency is locked. Documentation only; nothing is implemented yet ([D2](../architecture/technical-decisions.md#d2-family-roles-approved), [`spaces`](../architecture/database-design.md#spaces)).

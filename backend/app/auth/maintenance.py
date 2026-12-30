@@ -71,8 +71,12 @@ _PURGE_UNVERIFIED: Final = text(
     WHERE a.id = batch.id
       AND a.email_verified_at IS NULL
       AND a.created_at < pg_catalog.now() - pg_catalog.make_interval(secs => :retention)
+    RETURNING a.id
     """
 )
+
+# A purged account was never verified, so its profile was never used: it goes too.
+_PURGE_PROFILES: Final = text("SELECT app.purge_unused_profiles(CAST(:ids AS uuid[]))")
 
 _PURGE_RATE_LIMITS: Final = text(
     """
@@ -173,6 +177,10 @@ def purge_batch(engine: Engine, task: str, *, batch_size: int = BATCH_SIZE) -> i
         values["retention"] = retention.total_seconds()
     with engine.begin() as connection:
         result = connection.execute(statement, values)
+        if task == "unverified_accounts":
+            purged = list(result.scalars())
+            connection.execute(_PURGE_PROFILES, {"ids": purged})
+            return len(purged)
         if task not in _EXPIRY_TASKS:
             return int(result.rowcount)
         expired = list(result.scalars())

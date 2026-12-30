@@ -8,7 +8,8 @@ Python service: business rules, authorisation, validation, financial calculation
 |---|---|---|
 | T1 | Python 3.13 project with SQLAlchemy 2.0, Alembic and psycopg 3; the forward-only Alembic baseline; unit and database test suites; the local PostgreSQL 17, PgBouncer and Mailpit stack (root `compose.yaml`, `infra/`) | Accepted (PR #9) |
 | T2 | FastAPI application foundation (`app/`): settings, runtime engine and startup role guard, request transaction lifecycle, problem details, liveness health, idempotency and money helpers, committed OpenAPI document | Accepted (PR #10) |
-| T3 | First-party authentication with server-side sessions | In progress: B1 and B2 accepted (draft PR #11); B3 implemented, uncommitted, awaiting review; B4 (security acceptance) not started |
+| T3 | First-party authentication with server-side sessions | Signed off locally at `a0c2c93` (2026-12-30); B1 and B2 are in draft PR #11, B3 is not pushed; CI on the merged candidate still required |
+| M4 | Spaces and membership foundation: profiles, personal and family spaces, invitations, row-level security, audit entries | Implemented on the local branch `feat/m4-spaces-foundation`; CI still required |
 
 ## Contents
 
@@ -24,9 +25,10 @@ Python service: business rules, authorisation, validation, financial calculation
 | `app/db/engine.py`, `app/db/role_guard.py` | Runtime engine and pool; connect-time login check; startup role guard | T2 |
 | `app/db/session.py`, `app/db/identity.py` | Per-request session and transaction; transaction-local identity | T2 |
 | `app/errors.py`, `app/api/health.py`, `app/main.py` | Problem details, liveness endpoint, app factory and lifespan | T2 |
-| `app/idempotency.py`, `app/money.py` | Idempotency and money helpers (no callers yet) | T2 |
+| `app/idempotency.py`, `app/money.py` | Idempotency and money helpers (money has no callers yet) | T2 |
 | `app/openapi_export.py`, `openapi.json` | Deterministic OpenAPI export and the committed document | T2 |
 | `app/auth/` | Authentication: primitives (B1), sessions and transport (B2), registration, verification, reset, change, durable request intake, the background worker, email outbox and maintenance (B3) | T3 |
+| `app/spaces/`, `app/api/me.py`, `app/api/spaces.py`, `app/api/invitations.py` | Profiles, personal and family spaces, space settings (name, currency), membership checks, invitations, audit entries | M4 foundation |
 | `migrations/versions/20261209_9dc99c11277d_auth_schema.py` | The six B1 `app_auth` tables and their exact runtime grants | T3 |
 | `migrations/versions/20261209_3d86e34029a5_auth_requests.py` | B3: `app_auth.auth_requests`, the durable intake of registration, resend and reset requests (applied to `pebble-local` on 2026-12-10; passed in private CI on 2026-12-27; no hosted database exists) | T3 |
 | `migrations/versions/20261227_7c1f0b9a52de_passwordless_registration.py` | B3: removes `password_hash` and its two checks from `app_auth.auth_requests` (email-only registration; written on 2026-12-27; passed in private CI on ephemeral databases, **not applied to `pebble-local` or any other persistent database**) | T3 |
@@ -86,7 +88,7 @@ New revision: `uv run --locked --directory backend alembic revision -m "short de
 
 **Health.** `GET /health` returns `{"status": "ok"}` and never touches the database (liveness only; there is no readiness endpoint).
 
-**Idempotency helper** (`app/idempotency.py`, no callers yet). `request_hash(body, path_params=...)` hashes canonical JSON of the body without `client_request_id`, plus the path parameters; floats are refused. `insert_or_replay` runs the insert inside a savepoint. Only a unique violation on the named key constraint is treated as a replay: same hash gives `200` with `Idempotent-Replayed: true`, a different hash gives `409 idempotency-key-reuse`. Every other error propagates and the savepoint discards partial writes. **Callers must authenticate and authorise against the target resource before calling it**, because a replay returns a stored record. If a conflicting record can no longer be found, it raises `ReplayTargetUnavailable`; the product response is an open decision (membership loss).
+**Idempotency helper** (`app/idempotency.py`; first used by M4 family spaces and invitations). `request_hash(body, path_params=...)` hashes canonical JSON of the body without `client_request_id`, plus the path parameters; floats are refused. `insert_or_replay` runs the insert inside a savepoint. Only a unique violation on the named key constraint is treated as a replay: same hash gives `200` with `Idempotent-Replayed: true`, a different hash gives `409 idempotency-key-reuse`. Every other error propagates and the savepoint discards partial writes. **Callers must authenticate and authorise against the target resource before calling it**, because a replay returns a stored record. If a conflicting record can no longer be found, it raises `ReplayTargetUnavailable`; the product response is an open decision (membership loss).
 
 **Money** (`app/money.py`). `Amount` is a `Decimal` with at most 4 decimal places and 15 integer digits (`NUMERIC(19,4)`), accepted and emitted only as a JSON decimal string; floats, exponents and non-finite values are refused. No financial model or table exists yet (M5).
 

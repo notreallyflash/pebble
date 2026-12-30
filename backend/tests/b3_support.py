@@ -43,7 +43,7 @@ from app.auth.intake_worker import IntakeProcessor, IntakeReport
 from app.auth.passwords import PasswordHasher
 from app.auth.runtime import AuthRuntime
 from app.main import create_app
-from tests.auth_support import FAST_HASHER, PASSWORD, unique_email
+from tests.auth_support import FAST_HASHER, PASSWORD, purge_profiles, unique_email
 from tests.settings_support import make_settings
 
 WEB_ORIGIN = "https://app.example.com"
@@ -334,6 +334,7 @@ def cleanup(db: Engine, rate_limit_key: bytes, emails: list[str], ips: list[str]
             {"s": subjects},
         )
         connection.execute(text("DELETE FROM app_auth.accounts WHERE id = ANY(:ids)"), {"ids": ids})
+        purge_profiles(connection, ids)
         connection.execute(
             text(
                 "DELETE FROM app_auth.auth_requests"

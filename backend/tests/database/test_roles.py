@@ -139,6 +139,28 @@ def test_runtime_role_holds_only_the_expected_grants(owner_engine: Engine) -> No
         ),
         "auth_requests": ("attempts", "next_attempt_at", "last_error_class"),
     }
+    # M4 (revisions b41c7d2e90fa and e2a96f4c81d7): the app tables and the functions its
+    # policies and routes use.
+    app_update_columns: dict[str, tuple[str, ...]] = {
+        "profiles": ("display_name", "preferred_display_currency", "version", "updated_at"),
+        "spaces": ("name", "primary_currency", "updated_by", "version", "updated_at"),
+        "space_members": ("status", "joined_at", "ended_at", "ended_by"),
+        "invitations": ("token_hash", "status", "responded_at", "accepted_profile_id"),
+        "audit_log": (),
+    }
+    app_functions = (
+        "is_active_member(uuid)",
+        "member_role(uuid)",
+        "is_new_own_space(uuid)",
+        "is_invitee(citext)",
+        "is_invited_to(uuid)",
+        "may_join(uuid)",
+        "list_space_members(uuid)",
+        "invitation_exists(bytea)",
+        "invitation_preview(uuid)",
+        "register_profile(uuid)",
+        "purge_unused_profiles(uuid[])",
+    )
     assert sorted(granted) == sorted(
         [
             "database pebble",
@@ -150,6 +172,13 @@ def test_runtime_role_holds_only_the_expected_grants(owner_engine: Engine) -> No
             *(
                 f"column {column} of table app_auth.{table}"
                 for table, columns in auth_update_columns.items()
+                for column in columns
+            ),
+            *(f"function app.{function}" for function in app_functions),
+            *(f"table app.{table}" for table in app_update_columns),
+            *(
+                f"column {column} of table app.{table}"
+                for table, columns in app_update_columns.items()
                 for column in columns
             ),
         ]
