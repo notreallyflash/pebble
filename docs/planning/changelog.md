@@ -369,3 +369,12 @@ Stage 1 of H2 is done, and the product owner settled the gaps found while review
 - **T3:** signed off locally at `a0c2c93` after a bounded review. Not pushed or merged. The database and integration suites still have to pass in CI on the merged candidate ([sign-off](../architecture/architecture-transition-2026-12-08.md#t3-local-sign-off-2026-12-30)).
 - **H2** and the other known security findings are [release requirements](../architecture/architecture-transition-2026-12-08.md#release-requirements-carried-out-of-t3), not conditions for starting M4.
 - **Order:** the M4 foundation (spaces and membership) follows T3 directly. T4–T6 are postponed until something depends on them.
+
+## 2026-12-30 — M4 spaces and membership foundation implemented locally
+
+On the local branch `feat/m4-spaces-foundation`. Not pushed; CI on PostgreSQL 17 with PgBouncer is still required.
+
+- **Built:** profile created with the account; personal space opened after the user chooses a currency; family spaces with one Owner and Members; invitations (create, list, revoke, reissue, view, accept, decline) for the verified invited address; row-level security on every `app` table; audit entries for spaces and invitations.
+- **Isolation tests:** database level (`backend/tests/database/test_space_isolation.py`) and API level (`backend/tests/integration/test_spaces_api.py`, `test_invitations.py`), plus one end-to-end journey (`test_spaces_end_to_end.py`).
+- **Not built yet:** renaming a space, and the function that lets members read the activity history (entries are already written). Ownership transfer, removing or leaving, archiving and account deletion stay in M8; categories in M5.
+- **Migration:** `b41c7d2e90fa` also gives every existing account a profile.
