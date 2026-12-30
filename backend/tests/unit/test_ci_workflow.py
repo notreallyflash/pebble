@@ -65,3 +65,14 @@ def test_database_job_runs_every_t1_step_and_both_suites_twice() -> None:
         "ci-down --yes",
     ]
     assert 'CI: "true"' in DATABASE
+
+
+def test_the_workflow_uses_nothing_that_can_be_billed() -> None:
+    """Zero spend: standard hosted runners only, and no cache, artifact, registry or deploy."""
+    assert re.findall(r"^\s+runs-on: (.+)$", TEXT, re.MULTILINE) == ["ubuntu-24.04"] * 2
+    used = {name for name, _ in re.findall(r"uses: ([\w./-]+)@(\w+)", TEXT)}
+    assert used == {"actions/checkout", "astral-sh/setup-uv"}
+    # setup-uv caches by default on hosted runners, so each use switches it off explicitly.
+    assert re.findall(r"^\s+enable-cache: (.+)$", TEXT, re.MULTILINE) == ["false"] * 2
+    for word in ("services:", "container:", "environment:", "docker login", "docker push"):
+        assert word not in TEXT, word
