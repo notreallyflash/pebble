@@ -88,7 +88,7 @@ def test_a_personal_space_gets_wallets_the_same_way(people: People) -> None:
 def test_balances_are_derived_exactly_and_negative_ones_are_allowed(people: People) -> None:
     alice = people.add("alice")
     space_id = alice.family()
-    for name, amount in (("Bank", "100.50"), ("Card", "-250.75"), ("Jar", "0.0001")):
+    for name, amount in (("Bank", "100.50"), ("Card", "-250.75"), ("Jar", "0.01")):
         alice.wallet(space_id, name, amount)
     listed = alice.get(f"/spaces/{space_id}/wallets").json()
     assert [
@@ -97,14 +97,14 @@ def test_balances_are_derived_exactly_and_negative_ones_are_allowed(people: Peop
     ] == [
         ("Bank", "100.5", "100.5", "EUR", []),
         ("Card", "-250.75", "-250.75", "EUR", ["negative_balance"]),
-        ("Jar", "0.0001", "0.0001", "EUR", []),
+        ("Jar", "0.01", "0.01", "EUR", []),
     ]  # in the order they were created: no wallet is picked for the user
-    assert listed["total_balance"] == "-150.2499"
+    assert listed["total_balance"] == "-150.24"
     stored = people.rows(
         "SELECT opening_balance::text FROM app.wallets WHERE space_id = :id ORDER BY created_at",
         id=space_id,
     )
-    assert [row[0] for row in stored] == ["100.5000", "-250.7500", "0.0001"]
+    assert [row[0] for row in stored] == ["100.5000", "-250.7500", "0.0100"]
 
 
 @pytest.mark.parametrize(
@@ -114,6 +114,7 @@ def test_balances_are_derived_exactly_and_negative_ones_are_allowed(people: Peop
         {"expected_primary_currency": "eur"},
         {"opening_balance": 12.5},
         {"opening_balance": "0.00001"},
+        {"opening_balance": "0.001"},  # EUR has two decimal places
         {"opening_balance": None},
         {"opening_date": "soon"},
         {"name": ""},
@@ -130,6 +131,34 @@ def test_invalid_wallet_requests_change_nothing(people: People, change: dict[str
     assert_problem(response, 422, "validation-error")
     assert _wallet_count(people, space_id) == 0
     assert _space_state(people, space_id) == ("EUR", False, 1)
+
+
+@pytest.mark.parametrize(
+    ("currency", "accepted", "refused"),
+    [("JPY", "1500", "1500.5"), ("EUR", "19.99", "19.999"), ("KWD", "1.234", "1.2345")],
+)
+def test_an_opening_balance_follows_the_precision_of_the_space_currency(
+    people: People, currency: str, accepted: str, refused: str
+) -> None:
+    alice = people.add("alice")
+    space_id = alice.family("Home", currency)
+    path = f"/spaces/{space_id}/wallets"
+    response = alice.post(path, alice.wallet_body("Bank", refused, currency=currency))
+    assert_problem(response, 422, "validation-error")
+    assert response.json()["errors"][0]["location"] == ["body", "opening_balance"]
+    assert refused not in response.text
+    assert _wallet_count(people, space_id) == 0
+    assert _space_state(people, space_id) == (currency, False, 1)  # refused before the lock
+
+    created = alice.post(path, alice.wallet_body("Bank", accepted, currency=currency))
+    assert (created.status_code, created.json()["balance"]) == (201, accepted)
+    wallet = created.json()
+    # A correction is held to the same precision, and is never rounded into place.
+    corrected = alice.call(
+        "PATCH", f"{path}/{wallet['id']}", {"version": 1, "opening_balance": refused}
+    )
+    assert_problem(corrected, 422, "validation-error")
+    assert alice.get(f"{path}/{wallet['id']}").json() == wallet
 
 
 def test_an_archived_space_takes_no_new_wallet_and_no_wallet_change(people: People) -> None:

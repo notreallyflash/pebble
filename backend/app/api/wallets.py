@@ -33,7 +33,11 @@ WalletWarning = Literal["negative_balance"]
 
 OpeningBalance = Annotated[
     Amount,
-    Field(description="What the wallet held on `opening_date`. May be zero or negative."),
+    Field(
+        description="What the wallet held at the start of `opening_date`. May be zero or"
+        " negative. No more decimal places than the space's currency has (JPY none, EUR"
+        " two, KWD three); more are refused, never rounded."
+    ),
 ]
 OpeningDate = Annotated[
     date,

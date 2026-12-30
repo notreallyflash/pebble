@@ -30,6 +30,7 @@ Python service: business rules, authorisation, validation, financial calculation
 | `app/openapi_export.py`, `openapi.json` | Deterministic OpenAPI export and the committed document | T2 |
 | `app/auth/` | Authentication: primitives (B1), sessions and transport (B2), registration, verification, reset, change, durable request intake, the background worker, email outbox and maintenance (B3) | T3 |
 | `app/spaces/`, `app/api/me.py`, `app/api/spaces.py`, `app/api/invitations.py` | Profiles, personal and family spaces, space settings (name, currency), membership checks, invitations, audit entries | M4 foundation |
+| `app/currencies.py` | The supported currencies and the decimal places of each (ISO 4217 minor units); no default for an unknown code. `app/money.py` refuses amounts with more places | M5 slice 1 |
 | `app/finance/`, `app/api/wallets.py` | The currency gate every monetary creation passes (`expected_primary_currency`, `409 currency-changed`, the permanent currency lock) and wallets with opening balances and derived balances | M5 slice 1 |
 | `migrations/versions/20261230_a9d4c3f17b62_wallets.py` | `app.wallets` with row-level security, `app.lock_space_currency`, `app.wallet_balances` and the wallet write trigger (not applied to any persistent database) | M5 slice 1 |
 | `migrations/versions/20261209_9dc99c11277d_auth_schema.py` | The six B1 `app_auth` tables and their exact runtime grants | T3 |

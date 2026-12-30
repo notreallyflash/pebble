@@ -80,6 +80,7 @@
 - **Permissions:** RLS lets active members read and insert in their own name; the Owner updates any wallet and a Member the ones they created. The same trigger refuses a change of `opening_balance` or `opening_date` by anyone but the Owner.
 - **`opening_date`:** sent by the client as the user's own date and stored as entered; the server applies no clock or time zone to it. Whether a future date is refused is not decided. Its effect on history is still an [open item](#open-items).
 - **Names** need not be unique within a space.
+- **Precision:** the backend refuses (`422`) an `opening_balance` with more decimal places than the space's currency has (`backend/app/currencies.py`; never rounded). The column stays `NUMERIC(19,4)` for every currency.
 
 ### `categories`
 - `id`, `space_id`, `kind` (`income` | `expense`), `name`, `archived_at`, `created_by`, `updated_by`, `version`, timestamps, idempotency columns. `UNIQUE (id, space_id)`.

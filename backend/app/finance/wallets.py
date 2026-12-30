@@ -23,10 +23,10 @@ from typing import Any, Final
 from sqlalchemy import Row, text
 from sqlalchemy.orm import Session
 
-from app.errors import Problem
+from app.errors import Problem, validation_problem
 from app.finance.currency import require_expected_currency, space_archived
 from app.idempotency import CreateResult, insert_or_replay, request_hash
-from app.money import format_decimal
+from app.money import MoneyError, format_decimal, require_currency_precision
 from app.spaces import audit
 from app.spaces.access import SpaceAccess, not_found, stale_version
 
@@ -73,6 +73,14 @@ def _audit_value(value: Decimal | date) -> str:
     return format_decimal(value) if isinstance(value, Decimal) else value.isoformat()
 
 
+def _require_precision(amount: Decimal, currency: str) -> None:
+    """``422`` when the amount has more decimal places than the currency. Never rounded."""
+    try:
+        require_currency_precision(amount, currency)
+    except MoneyError as error:
+        raise validation_problem(("body", "opening_balance"), str(error)) from None
+
+
 def list_wallets(session: Session, space: SpaceAccess) -> tuple[Row[Any], Sequence[Row[Any]]]:
     """The space's currency state and its wallets. The caller passed ``require_member``."""
     values = {"space_id": space.space_id}
@@ -110,6 +118,9 @@ def create_wallet(
         },
         path_params={"space_id": space.space_id},
     )
+    # Checked against the expected currency before the lock is taken; once the gate has
+    # passed, that is the space's currency.
+    _require_precision(opening_balance, expected_currency)
     require_expected_currency(session, space, expected_currency)
 
     def find_existing() -> tuple[Row[Any], bytes] | None:
@@ -178,6 +189,8 @@ def update_wallet(
     changed = {key: value for key, value in changes.items() if getattr(row, key) != value}
     if not is_owner and OPENING_FIELDS.intersection(changed):
         raise Problem(403, "owner-required", "Only the Owner can change an opening balance")
+    if "opening_balance" in changed:
+        _require_precision(changed["opening_balance"], row.currency)
     if row.version != version:
         raise stale_version()
     if not changed:

@@ -8,6 +8,9 @@ PostgreSQL ``NUMERIC(19,4)``, Python ``Decimal``, decimal strings in the API, ne
   value with at most 4 decimal places and at most 15 integer digits (``NUMERIC(19,4)``).
 * ``format_decimal`` renders without exponent or trailing zeros, for hashing and responses.
 * ``Amount`` is a Pydantic type that parses and serialises with these rules.
+* ``require_currency_precision`` refuses an amount with more decimal places than its currency
+  has (``app.currencies``): JPY none, EUR two, KWD three. Nothing is ever rounded. Places are
+  counted by value, so ``10.50`` and ``10.5`` are the same EUR amount.
 """
 
 from __future__ import annotations
@@ -17,6 +20,8 @@ from decimal import Decimal, InvalidOperation
 from typing import Annotated, Any
 
 from pydantic import BeforeValidator, PlainSerializer, WithJsonSchema
+
+from app.currencies import decimal_places
 
 MAX_SCALE = 4
 MAX_INTEGER_DIGITS = 15  # NUMERIC(19,4): 19 digits, 4 after the point
@@ -59,6 +64,20 @@ def format_decimal(value: Decimal) -> str:
         raise MoneyError("only finite Decimal values can be formatted")
     text = format(value.normalize(), "f")
     return "0" if text in ("-0", "0") else text
+
+
+def require_currency_precision(amount: Decimal, currency: str) -> None:
+    """Raise ``MoneyError`` if ``amount`` cannot be written exactly in ``currency``."""
+    places = decimal_places(currency)
+    if not isinstance(amount, Decimal) or not amount.is_finite():
+        raise MoneyError("only finite Decimal values are amounts")
+    exponent = amount.normalize().as_tuple().exponent
+    if not isinstance(exponent, int) or -exponent > places:
+        raise MoneyError(
+            f"{currency} amounts have no decimal places"
+            if places == 0
+            else f"{currency} amounts have at most {places} decimal places"
+        )
 
 
 Amount = Annotated[

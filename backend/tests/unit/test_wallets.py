@@ -47,8 +47,8 @@ def test_a_wallet_request_is_parsed_without_floats() -> None:
     assert isinstance(body.opening_balance, Decimal)
 
 
-@pytest.mark.parametrize("amount", ["0", "-250.75", "0.0001", "999999999999999.9999"])
-def test_zero_negative_and_precise_opening_balances_are_accepted(amount: str) -> None:
+@pytest.mark.parametrize("amount", ["0", "-250.75", "0.01", "999999999999999.99"])
+def test_zero_negative_and_large_opening_balances_are_accepted(amount: str) -> None:
     body = WalletRequest.model_validate({**REQUEST, "opening_balance": amount})
     assert body.opening_balance == Decimal(amount)
 
@@ -225,7 +225,7 @@ class FakeSession:
             self.wallet = _row(id=values["id"], opening_balance=values["opening_balance"])
         return SimpleNamespace(rowcount=self.updated_rows)
 
-    def create(self, expected: str = "EUR", amount: str = "0") -> Any:
+    def create(self, expected: str | None = None, amount: str = "0") -> Any:
         """What the route does after validating the body."""
         session = cast(Session, self)
         space = access.require_member(session, CALLER, SPACE)
@@ -237,7 +237,7 @@ class FakeSession:
             name="Everyday",
             opening_balance=Decimal(amount),
             opening_date=date(2026, 12, 1),
-            expected_currency=expected,
+            expected_currency=expected or self.currency or "EUR",
         )
 
     def change(self, changes: dict[str, Any], version: int = 1) -> Any:
@@ -257,7 +257,7 @@ def _refused(action: Any) -> tuple[int, str]:
 @pytest.mark.parametrize("role", ["owner", "member"])
 def test_a_member_creates_a_wallet_after_the_gate_and_it_is_audited(role: str) -> None:
     session = FakeSession(role)
-    result = session.create(amount="-12.3400")
+    result = session.create(amount="-12.3400")  # trailing zeros are not extra places
     assert result.status_code == 201
     # The gate runs before the insert, and before the idempotency lookup.
     order = [s for s in session.statements if s in (currency._GATE, wallets._INSERT)]
@@ -290,6 +290,69 @@ def test_another_currency_creates_nothing_and_names_the_current_one() -> None:
     }
     assert session.writes == []
     assert wallets._GET_BY_KEY not in session.statements  # not even a replay is looked up
+
+
+# (currency, accepted, refused): the places a user may enter, never rounded for them.
+PRECISION = [
+    ("JPY", ["0", "1500", "-20", "7.00"], ["0.5", "1500.01", "-0.001"]),
+    ("EUR", ["0", "0.01", "-250.75", "10.500"], ["0.001", "-0.005", "1.2345"]),
+    ("USD", ["19.99", "1000000"], ["19.999"]),
+    ("KWD", ["0.001", "-5.125", "12.5"], ["0.0001", "1.2345"]),
+]
+
+
+def _validation_errors(action: Any) -> list[dict[str, Any]]:
+    with pytest.raises(Problem) as caught:
+        action()
+    body = caught.value.body()
+    assert (caught.value.status, body["type"], body["title"], body["detail"]) == (
+        422,
+        "urn:pebble:problem:validation-error",
+        "Validation failed",
+        "The request is not valid.",
+    )
+    errors: list[dict[str, Any]] = body["errors"]
+    return errors
+
+
+@pytest.mark.parametrize(("code", "accepted", "refused"), PRECISION)
+def test_an_opening_balance_has_no_more_decimal_places_than_its_currency(
+    code: str, accepted: list[str], refused: list[str]
+) -> None:
+    for amount in accepted:
+        session = FakeSession(currency=code)
+        assert session.create(amount=amount).status_code == 201, (code, amount)
+        assert session.writes[0][1]["opening_balance"] == Decimal(amount)  # stored as sent
+    for amount in refused:
+        session = FakeSession(currency=code)
+        (error,) = _validation_errors(
+            lambda session=session, amount=amount: session.create(amount=amount)
+        )
+        assert error["location"] == ["body", "opening_balance"], (code, amount)
+        assert code in error["message"]
+        assert amount not in error["message"]  # never the submitted value
+        # Refused before the space is locked, and nothing is written.
+        assert currency._GATE not in session.statements
+        assert session.writes == []
+
+
+@pytest.mark.parametrize(("code", "accepted", "refused"), PRECISION)
+def test_a_corrected_opening_balance_follows_the_same_precision(
+    code: str, accepted: list[str], refused: list[str]
+) -> None:
+    for amount in refused:
+        session = FakeSession(wallet=_row(currency=code))
+        (error,) = _validation_errors(
+            lambda session=session, amount=amount: session.change(
+                {"opening_balance": Decimal(amount)}
+            )
+        )
+        assert error["location"] == ["body", "opening_balance"]
+        assert session.writes == []
+    for amount in accepted:
+        session = FakeSession(wallet=_row(currency=code, opening_balance=Decimal("99999")))
+        session.change({"opening_balance": Decimal(amount)})
+        assert session.writes[0][1]["opening_balance"] == Decimal(amount)
 
 
 def test_the_gate_refuses_outsiders_and_archived_spaces_before_writing() -> None:
