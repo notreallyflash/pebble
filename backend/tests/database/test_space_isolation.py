@@ -281,9 +281,73 @@ def test_updates_never_reach_another_persons_rows(runtime_engine: Engine, world:
             "UPDATE app.profiles SET display_name = 'x' RETURNING id"
         ) == {world.people["dave"]}  # fmt: skip
         assert dave.count("UPDATE app.invitations SET status = 'revoked'") == 0
-        dave.refused(DENIED, "UPDATE app.spaces SET name = 'x'")  # no operation needs it yet
+        assert dave.ids(
+            "UPDATE app.spaces SET name = 'x', updated_by = app.current_user_id() RETURNING id"
+        ) == {world.spaces["dave_personal"], world.spaces["dave_family"]}
     with acting(runtime_engine, world.people["bob"]) as bob:
         assert bob.count("UPDATE app.invitations SET status = 'revoked'") == 0
+
+
+_RENAME: Final = "UPDATE app.spaces SET name = 'x', updated_by = :by WHERE id = :s"
+_CURRENCY: Final = "UPDATE app.spaces SET primary_currency = 'SEK', updated_by = :by WHERE id = :s"
+
+
+@pytest.mark.parametrize("statement", [_RENAME, _CURRENCY])
+def test_only_the_owner_can_change_a_space(
+    runtime_engine: Engine, world: World, statement: str
+) -> None:
+    family, alice_id = world.spaces["alice_family"], world.people["alice"]
+    targets = (family, world.spaces["alice_personal"])
+    for name in ("bob", "carol", "dave", "erin", "frank"):
+        with acting(runtime_engine, world.people[name]) as user:
+            for space_id in targets:
+                assert user.count(statement, s=space_id, by=world.people[name]) == 0, name
+    with acting(runtime_engine, alice_id) as alice:
+        for space_id in targets:
+            assert alice.count(statement, s=space_id, by=alice_id) == 1
+        alice.refused(DENIED, statement, s=family, by=world.people["bob"])  # someone else's name
+        for column in ("currency_locked_at = now()", "archived_at = now()", "type = 'personal'"):
+            alice.refused(DENIED, f"UPDATE app.spaces SET {column} WHERE id = :s", s=family)  # noqa: S608
+
+
+def test_a_locked_currency_never_changes_for_anyone(
+    runtime_engine: Engine, owner_engine: Engine, world: World
+) -> None:
+    """Locking is committed on Dave's family space, which no other test needs unlocked."""
+    space_id, dave_id = world.spaces["dave_family"], world.people["dave"]
+    with owner_engine.begin() as connection:
+        connection.execute(
+            text("UPDATE app.spaces SET currency_locked_at = now() WHERE id = :s"), {"s": space_id}
+        )
+    with acting(runtime_engine, dave_id) as dave:
+        dave.refused(CHECK, _CURRENCY, s=space_id, by=dave_id)
+        assert dave.count(_RENAME, s=space_id, by=dave_id) == 1  # the name stays editable
+        other = world.spaces["dave_personal"]
+        assert dave.count(_CURRENCY, s=other, by=dave_id) == 1  # the lock is per space
+    with acting(owner_engine, None) as owner:
+        owner.refused(CHECK, _CURRENCY, s=space_id, by=dave_id)
+        for value in ("NULL", "now() + interval '1 day'"):
+            owner.refused(
+                CHECK,
+                f"UPDATE app.spaces SET currency_locked_at = {value} WHERE id = :s",  # noqa: S608
+                s=space_id,
+            )
+
+
+def test_an_archived_space_cannot_be_changed(
+    runtime_engine: Engine, owner_engine: Engine, world: World
+) -> None:
+    space_id, alice_id = world.spaces["alice_family"], world.people["alice"]
+    archive = text("UPDATE app.spaces SET archived_at = :at, archived_by = :by WHERE id = :s")
+    with owner_engine.begin() as connection:
+        now = connection.execute(text("SELECT now()")).scalar_one()
+        connection.execute(archive, {"at": now, "by": alice_id, "s": space_id})
+    try:
+        with acting(runtime_engine, alice_id) as alice:
+            assert alice.count(_RENAME, s=space_id, by=alice_id) == 0
+    finally:
+        with owner_engine.begin() as connection:
+            connection.execute(archive, {"at": None, "by": None, "s": space_id})
 
 
 def test_no_table_allows_delete_and_profiles_cannot_be_inserted(
@@ -448,7 +512,8 @@ def test_membership_invariants_hold_even_for_the_schema_owner(
 
 
 def test_these_tests_cover_every_app_table(owner_engine: Engine) -> None:
-    """A new table must be added to the isolation tests (and to this list)."""
+    """A new table must be added to the isolation tests (and to this list). A financial table
+    must also set ``app.spaces.currency_locked_at`` with the space's first financial record."""
     with owner_engine.connect() as connection:
         tables = connection.execute(
             text(

@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
+from typing import Literal, Self
 from uuid import UUID
 
 from fastapi import APIRouter, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic.json_schema import SkipJsonSchema
 
 from app.api.auth import MAX_EMAIL_INPUT, NO_STORE, READ_SECURITY, UNSAFE_SECURITY
 from app.api.me import SpaceView
@@ -30,6 +31,28 @@ class FamilySpaceRequest(BaseModel):
     client_request_id: UUID
     name: Name
     primary_currency: Currency
+
+
+class SpaceUpdate(BaseModel):
+    """Only the fields sent are changed. ``version`` is the one last read."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    version: int = Field(ge=1, le=2_147_483_647)
+    name: Name | SkipJsonSchema[None] = None
+    primary_currency: Currency | SkipJsonSchema[None] = Field(
+        default=None,
+        description="Can change only before the space has its first financial record.",
+    )
+
+    @model_validator(mode="after")
+    def _changes_something(self) -> Self:
+        sent = self.model_fields_set - {"version"}
+        if not sent:
+            raise ValueError("send at least one field to change")
+        if any(getattr(self, field) is None for field in sent):
+            raise ValueError("a field to change cannot be null")
+        return self
 
 
 class MemberView(BaseModel):
@@ -110,6 +133,27 @@ def read_space(
     """One of the caller's spaces."""
     response.headers.update(NO_STORE)
     return SpaceView.model_validate(spaces.get_space(session, current.account_id, space_id))
+
+
+@router.patch("/{space_id}", response_model=SpaceView, openapi_extra=UNSAFE_SECURITY)
+def update_space(
+    session: DbSession,
+    current: CurrentSession,
+    space_id: UUID,
+    body: SpaceUpdate,
+    response: Response,
+) -> SpaceView:
+    """Rename a space or change its currency (Owner only).
+
+    The currency is refused with `409 currency-locked` once the space has had a financial
+    record; a stale `version` with `409 stale-version`."""
+    space = require_owner(session, current.account_id, space_id)
+    changes = body.model_dump(exclude_unset=True, exclude={"version"})
+    row = spaces.update_space(
+        session, current.account_id, space, version=body.version, changes=changes
+    )
+    response.headers.update(NO_STORE)
+    return SpaceView.model_validate(row)
 
 
 @router.get("/{space_id}/members", response_model=MemberList, openapi_extra=READ_SECURITY)

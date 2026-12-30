@@ -10,7 +10,7 @@ import pytest
 from sqlalchemy import text
 
 from app.auth.maintenance import purge_batch
-from tests.auth_support import insert_account
+from tests.auth_support import current_xid, insert_account, wait_for_lock_wait_on
 from tests.b3_support import B3Stack
 from tests.spaces_support import People, assert_problem
 
@@ -169,6 +169,123 @@ def test_a_user_can_own_several_family_spaces_with_different_currencies(people: 
     ]
 
 
+def _lock_currency(people: People, space_id: str) -> None:
+    """What the first financial record (M5) will do."""
+    with people.owner.begin() as connection:
+        connection.execute(
+            text("UPDATE app.spaces SET currency_locked_at = now() WHERE id = :id"),
+            {"id": space_id},
+        )
+
+
+def _update_audits(people: People, space_id: str) -> list[tuple[Any, ...]]:
+    rows = people.rows(
+        "SELECT actor_profile_id, changed_fields, before, after FROM app.audit_log"
+        " WHERE space_id = :id AND action = 'update' ORDER BY occurred_at",
+        id=space_id,
+    )
+    return [tuple(row) for row in rows]
+
+
+def test_the_owner_renames_a_space_and_changes_its_currency(people: People) -> None:
+    alice = people.add("alice")
+    personal = alice.post("/me/personal-space", {"primary_currency": "EUR"}).json()["id"]
+    for space_id in (alice.family("Home", "EUR"), personal):
+        path = f"/spaces/{space_id}"
+        before = alice.get(path).json()
+        renamed = alice.call("PATCH", path, {"version": 1, "name": "  Our home "})
+        assert renamed.status_code == 200, renamed.text
+        assert renamed.json() == {**before, "name": "Our home", "version": 2}
+        changed = alice.call("PATCH", path, {"version": 2, "primary_currency": "SEK"})
+        assert changed.json() == {**renamed.json(), "primary_currency": "SEK", "version": 3}
+        assert alice.get(path).json() == changed.json()
+        # Submitting the stored values changes nothing and writes nothing.
+        same = {"version": 3, "name": "Our home", "primary_currency": "SEK"}
+        assert alice.call("PATCH", path, same).json() == changed.json()
+        stale = alice.call("PATCH", path, {"version": 2, "name": "Old tab"})
+        assert_problem(stale, 409, "stale-version")
+        # The audit names the changed fields; the free-text name itself is not stored.
+        assert _update_audits(people, space_id) == [
+            (alice.id, ["name"], None, None),
+            (
+                alice.id,
+                ["primary_currency"],
+                {"primary_currency": "EUR"},
+                {"primary_currency": "SEK"},
+            ),
+        ]
+
+
+def test_a_renamed_personal_space_stays_private_and_is_not_recreated(people: People) -> None:
+    alice, bob = people.add("alice"), people.add("bob")
+    body = {"primary_currency": "EUR"}
+    space_id = alice.post("/me/personal-space", body).json()["id"]
+    path = f"/spaces/{space_id}"
+    renamed = alice.call("PATCH", path, {"version": 1, "name": "Alice's money"}).json()
+    again = alice.post("/me/personal-space", body)
+    assert (again.status_code, again.json()) == (200, renamed)
+    # Sharing a family space with someone reveals nothing about the personal one.
+    bob.post(f"/invitations/{alice.invite(alice.family(), bob.email)[1]}/accept")
+    assert_problem(bob.get(path), 404, "not-found")
+    assert_problem(bob.call("PATCH", path, {"version": 2, "name": "Mine"}), 404, "not-found")
+    assert "Alice's money" not in bob.get("/me/spaces").text
+
+
+def test_a_member_can_neither_rename_nor_change_the_currency(people: People) -> None:
+    alice, bob = people.add("alice"), people.add("bob")
+    space_id = alice.family()
+    path = f"/spaces/{space_id}"
+    bob.post(f"/invitations/{alice.invite(space_id, bob.email)[1]}/accept")
+    before = alice.get(path).json()
+    for change in ({"name": "Mine"}, {"primary_currency": "SEK"}):
+        assert_problem(bob.call("PATCH", path, {"version": 1, **change}), 403, "owner-required")
+    assert alice.get(path).json() == before
+    assert _update_audits(people, space_id) == []
+
+
+def test_the_currency_is_fixed_from_the_first_financial_record(people: People) -> None:
+    alice = people.add("alice")
+    space_id = alice.family("Home", "EUR")
+    path = f"/spaces/{space_id}"
+    allowed = alice.call("PATCH", path, {"version": 1, "primary_currency": "SEK"})
+    assert allowed.status_code == 200
+    _lock_currency(people, space_id)
+    for change in ({"primary_currency": "EUR"}, {"primary_currency": "EUR", "name": "New"}):
+        refused = alice.call("PATCH", path, {"version": 2, **change})
+        assert_problem(refused, 409, "currency-locked")
+    assert alice.get(path).json() == allowed.json()  # the name was not changed either
+    renamed = alice.call("PATCH", path, {"version": 2, "name": "New", "primary_currency": "SEK"})
+    assert (renamed.status_code, renamed.json()["name"]) == (200, "New")
+
+
+def test_a_change_waiting_for_the_first_financial_record_is_refused(people: People) -> None:
+    """The first record holds the space's row; the currency change waits, then sees the lock."""
+    alice = people.add("alice")
+    space_id = alice.family()
+    body = {"version": 1, "primary_currency": "SEK"}
+    with ThreadPoolExecutor(1) as pool:
+        with people.owner.begin() as connection:
+            connection.execute(
+                text("UPDATE app.spaces SET currency_locked_at = now() WHERE id = :id"),
+                {"id": space_id},
+            )
+            pending = pool.submit(alice.call, "PATCH", f"/spaces/{space_id}", body)
+            wait_for_lock_wait_on(people.owner, current_xid(connection))
+        assert_problem(pending.result(), 409, "currency-locked")
+
+
+def test_an_archived_space_is_read_only(people: People) -> None:
+    alice = people.add("alice")
+    space_id = alice.family()
+    with people.owner.begin() as connection:
+        connection.execute(
+            text("UPDATE app.spaces SET archived_at = now(), archived_by = :by WHERE id = :id"),
+            {"by": alice.id, "id": space_id},
+        )
+    response = alice.call("PATCH", f"/spaces/{space_id}", {"version": 1, "name": "New"})
+    assert_problem(response, 409, "space-archived")
+
+
 def test_every_route_needs_a_session(people: People) -> None:
     space_id, token = uuid.uuid4(), "A" * 43
     for method, path in (
@@ -178,6 +295,7 @@ def test_every_route_needs_a_session(people: People) -> None:
         ("POST", "/me/personal-space"),
         ("POST", "/spaces"),
         ("GET", f"/spaces/{space_id}"),
+        ("PATCH", f"/spaces/{space_id}"),
         ("GET", f"/spaces/{space_id}/members"),
         ("GET", f"/spaces/{space_id}/invitations"),
         ("POST", f"/spaces/{space_id}/invitations"),
@@ -209,6 +327,8 @@ def test_an_outsider_and_a_former_member_get_404_everywhere(people: People) -> N
     for person in (bob, dave):
         for method, path, body in (
             ("GET", home, None),
+            ("PATCH", home, {"version": 1, "name": "Mine"}),
+            ("PATCH", home, {"version": 1, "primary_currency": "SEK"}),
             ("GET", f"{home}/members", None),
             ("GET", f"{home}/invitations", None),
             ("POST", f"{home}/invitations", invitation),

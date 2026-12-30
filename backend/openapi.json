@@ -692,6 +692,36 @@
         "title": "SpaceList",
         "type": "object"
       },
+      "SpaceUpdate": {
+        "additionalProperties": false,
+        "description": "Only the fields sent are changed. ``version`` is the one last read.",
+        "properties": {
+          "name": {
+            "maxLength": 400,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "primary_currency": {
+            "description": "Can change only before the space has its first financial record.",
+            "maxLength": 3,
+            "minLength": 3,
+            "title": "Primary Currency",
+            "type": "string"
+          },
+          "version": {
+            "maximum": 2147483647.0,
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "title": "SpaceUpdate",
+        "type": "object"
+      },
       "SpaceView": {
         "properties": {
           "archived": {
@@ -1992,6 +2022,77 @@
           }
         ],
         "summary": "Read Space",
+        "tags": [
+          "spaces"
+        ]
+      },
+      "patch": {
+        "description": "Rename a space or change its currency (Owner only).\n\nThe currency is refused with `409 currency-locked` once the space has had a financial\nrecord; a stale `version` with `409 stale-version`.",
+        "operationId": "update_space_v1_spaces__space_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "space_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Space Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpaceUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpaceView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetails"
+                }
+              }
+            },
+            "description": "Validation failed"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "security": [
+          {
+            "csrfToken": [],
+            "sessionCookie": []
+          },
+          {
+            "bearerToken": []
+          }
+        ],
+        "summary": "Update Space",
         "tags": [
           "spaces"
         ]

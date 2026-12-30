@@ -37,6 +37,15 @@ def not_found() -> Problem:
     return Problem(404, "not-found", "Not found")
 
 
+def stale_version() -> Problem:
+    return Problem(
+        409,
+        "stale-version",
+        "Changed since you loaded it",
+        "Fetch the current version and try again.",
+    )
+
+
 def require_member(session: Session, caller: uuid.UUID, space_id: uuid.UUID) -> SpaceAccess:
     row = session.execute(_ACCESS, {"space_id": space_id, "profile_id": caller}).one_or_none()
     if row is None:
