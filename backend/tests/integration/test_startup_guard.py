@@ -70,7 +70,7 @@ def test_the_owner_login_fails_the_runtime_guard_on_identity_and_ownership(
     failures = "\n".join(evaluate_role_facts(facts))
     assert "identity: current_user='pebble_owner'" in failures
     assert "ownership must be none" in failures
-    assert "schema app" in failures
+    assert "schema app" in facts.owned_objects  # the message shortens a long list
     assert "schema privilege CREATE" in failures
     assert "USAGE on pebble_migrations: must not be held" in failures
     assert "role settings" in failures

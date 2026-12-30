@@ -16,8 +16,9 @@ which does not depend on existing accounts. The background worker then runs
 * no account: ``INSERT ... ON CONFLICT ON CONSTRAINT accounts_email_key DO NOTHING`` (a
   uniqueness conflict never aborts the transaction, and a concurrent registration of the
   same address waits for the first one's commit, then takes an existing-account path). The
-  new account is **pending**: ``email_verified_at`` is NULL and it has no credential. A
-  verification token and a ``verify_email`` intent are committed with it;
+  new account is **pending**: ``email_verified_at`` is NULL and it has no credential. Its
+  profile (``app.profiles``, same ID), a verification token and a ``verify_email`` intent are
+  committed with it;
 * a pending account: under the account lock, a new verification token (superseding the live
   one) and a ``verify_email`` intent, exactly as a resend;
 * a verified account: under the account lock, an ``account_exists`` intent, unless one was
@@ -96,6 +97,10 @@ _INSERT_ACCOUNT: Final = text(
     """
 )
 
+# M4: the profile is created with the account. The worker has no request identity, so this
+# narrow function does it (the RLS policies let nobody insert a profile).
+_REGISTER_PROFILE: Final = text("SELECT app.register_profile(:id)")
+
 _ACCOUNT_BY_EMAIL: Final = text(
     "SELECT a.id FROM app_auth.accounts AS a WHERE a.email = CAST(:email AS public.citext)"
 )
@@ -138,6 +143,7 @@ def complete_registration(
         _INSERT_ACCOUNT, {"id": uuid.uuid4(), "email": canonical}
     ).one_or_none()
     if created is not None:
+        connection.execute(_REGISTER_PROFILE, {"id": created.id})
         _send_link(connection, email_token_key, created.id)
         return RequestOutcome("auth.registration.accepted", "new_account", created.id)
     # A new statement, so it sees the row a concurrent registration just committed.

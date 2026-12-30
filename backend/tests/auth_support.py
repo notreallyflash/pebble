@@ -70,6 +70,13 @@ def issue_session(connection: Connection, account_id: uuid.UUID, client_type: Cl
     return token
 
 
+def purge_profiles(connection: Connection, account_ids: list[uuid.UUID]) -> None:
+    """Remove the profiles of deleted accounts (no foreign key ties them, so no cascade)."""
+    connection.execute(
+        text("SELECT app.purge_unused_profiles(CAST(:ids AS uuid[]))"), {"ids": account_ids}
+    )
+
+
 def delete_accounts(engine: Engine, account_ids: Iterable[uuid.UUID]) -> None:
     ids = list(account_ids)
     if ids:
@@ -77,6 +84,7 @@ def delete_accounts(engine: Engine, account_ids: Iterable[uuid.UUID]) -> None:
             connection.execute(
                 text("DELETE FROM app_auth.accounts WHERE id = ANY(:ids)"), {"ids": ids}
             )
+            purge_profiles(connection, ids)
 
 
 def current_xid(connection: Connection) -> int:
