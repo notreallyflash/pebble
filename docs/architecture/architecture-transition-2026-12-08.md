@@ -723,7 +723,7 @@ Each stage needs its own approval.
 
 | Stage | Work | State |
 |---|---|---|
-| 0 | This documentation | Done, uncommitted |
+| 0 | This documentation | Done |
 | 1 | Failing tests that reproduce the findings | **Done:** deliberately red, on a private branch only ([record](#stage-1-record-2026-12-27)) |
 | 2 | Links, IP limits for links and email requests, mailbox quotas, recovery turns, security digest, delivery states, stored operator alerts | Not started |
 | 3 | Rolling counters, IP limits for sign-in, key rotation | Not started |
@@ -901,7 +901,7 @@ Each phase needs explicit approval to start. The M4 identity and space foundatio
 | **T0 — Preserve and document** | A3 archive; transition record (revisions 1 and 2); documentation reconciliation | Archive verified; documents consistent; product-owner review |
 | **T1 — Local database, Alembic baseline and minimal CI** | See [T1 entry and exit criteria](#t1-entry-and-exit-criteria). **Accepted; merged through PR #9 on 2026-12-09** ([status](#t1-status-2026-12-08)) | See below |
 | **T2 — Backend skeleton on SQLAlchemy** | Re-apply reviewed A3 modules; engine with the §5.1 guard; session lifecycle (§5.4); health endpoint; money JSON test. **Accepted; merged through PR #10 on 2026-12-09** ([status](#t2-status-2026-12-09)) | Unit and integration tests pass in CI; startup refuses a non-compliant role; no PyJWT |
-| **T3 — First-party authentication** | Requires O1–O8, O17 (events), O19, O20 (**decided 2026-12-09**, §10). **In progress on `t3/auth-foundation`: B1 and B2 accepted; B3 implemented, verified in private CI (2026-12-27) and partly locally, awaiting review; B4 not started; H2 (sign-in throttling and recovery) designed, not implemented ([§6.10](#610-sign-in-throttling-and-account-recovery-h2))** ([status](#t3-status-2026-12-09)). `app_auth` schema objects, registration, verification, sign-in, sign-out, reset, rate limits, outbox; Mailpit locally | Security suite passes: generic responses, timing parity, fixation, transport binding, single-use tokens, reset revokes sessions, CSRF incl. login, rate limits before hashing; no plaintext token or password in database or logs |
+| **T3 — First-party authentication** | Requires O1–O8, O17 (events), O19, O20 (**decided 2026-12-09**, §10). **Signed off locally on 2026-12-30 ([sign-off](#t3-local-sign-off-2026-12-30)); not pushed or merged. H2 (sign-in throttling and recovery) is a [release requirement](#release-requirements-carried-out-of-t3), not part of T3** ([status](#t3-status-2026-12-09)). `app_auth` schema objects, registration, verification, sign-in, sign-out, reset, rate limits, outbox; Mailpit locally | Security suite passes: generic responses, timing parity, fixation, transport binding, single-use tokens, reset revokes sessions, CSRF incl. login, rate limits before hashing; no plaintext token or password in database or logs |
 | **T4 — Supabase retirement** | Separate review and approval: remove `supabase/`, the Supabase CLI dependency and `supabase:*` scripts, `package-lock.json` entries, obsolete `.gitignore` entries; stop the old containers and decide on their volumes; delete `backend/.env.local` (retired local credentials) | §13 shows no remaining active reference; CI green on the Compose stack only |
 | **T5 — CI expansion** | Add contract tests, secrets scanning, Web and Android jobs as those projects appear | Full CI green on every pull request |
 | **T6 — Client scaffolds and hosting** | Empty Vite/React/TypeScript project; empty Android project; staging on Neon, Render, Vercel after O15, O16, O21 and the T6 parts of O4, O5, O7, O9, O11 and O17 ([§10](#10-outstanding-technical-decisions)) | Staging health endpoint; Web build deploys; migrations applied only by the release step; ingress acceptance passed ([§6.10](#acceptance-criteria-none-has-been-run)) |
@@ -1037,7 +1037,9 @@ Origin checks, and CSRF tokens do not apply because there is no session.
 
 **Updated 2026-12-27:** the generic refusal of unverified sign-ins (2026-12-11) and email-only registration (2026-12-27) came after the local results recorded here. The code and tests with both changes then passed CI in a private copy of the repository (the same `ci.yml`, on ephemeral databases that are discarded; run 52126299588). Revision `7c1f0b9a52de` has not been applied to `pebble-local` or any other persistent database.
 
-B3 is still uncommitted here and awaiting review, and no hosted database exists. **T3 is not ready for deployment:** a finding on the sign-in rate limits (F2) is open, and B4 has not started. The design that addresses F2 is approved but not implemented; its regression tests are deliberately red on a private branch ([§6.10](#stage-1-record-2026-12-27)).
+**Updated 2026-12-30:** B3 is committed (`0f7863a`) and reviewed; see the [local sign-off](#t3-local-sign-off-2026-12-30). The rest of this section is the record as it stood before that.
+
+No hosted database exists. **T3 is not ready for deployment:** a finding on the sign-in rate limits (F2) is open, and B4 has not started. The design that addresses F2 is approved but not implemented; its regression tests are deliberately red on a private branch ([§6.10](#stage-1-record-2026-12-27)).
 
 Except for the private CI row, everything below is local (`pebble-local`, Windows 11).
 
@@ -1062,6 +1064,28 @@ All on 2026-12-10, on the migrated database:
 A–E were not rerun after step 3, and no group has been rerun since step 4. The total of 290 adds the passing results of steps 1 and 3; it is not the result of one run, and it does not show that the current working tree passes.
 
 **Remaining (B4):** security acceptance and closure: the independent review of B3, the complete threat walk-through, and T3 sign-off. Not T3 targets: a hosted SMTP provider (no email resources are provisioned), account deletion (M4) and rotation of the email-token and CSRF keys. H2 is separate work with its own stages ([§6.10](#stages-and-separate-release-requirements)).
+
+#### T3 local sign-off (2026-12-30)
+
+The product owner asked for a bounded sign-off, without extending T3 into H2. It replaces the remaining B4 work.
+
+- **Candidate:** `a0c2c93`, three commits on top of `bd2ff29`, the head of draft PR #11 (B1 and B2). PR #11's branch is an ancestor, so it can later be fast-forwarded.
+- **Review:** B3 and its integration with B1 and B2 were read in full: lock order, checks repeated after the account lock, single-use tokens, credential versions, session revocation, stored requests and the outbox. No new serious defect was found. This was one review, not an external audit.
+- **Checked on this commit:** 705 unit tests passed and 1 was skipped (Linux only); Ruff, strict mypy and the OpenAPI check pass.
+- **Not checked on this commit:** the database and integration suites, because the local Docker stack was not running. The evidence for them is the private CI run of 2026-12-27 (471 tests). **They must pass in CI before T3 is merged.**
+
+#### Release requirements carried out of T3
+
+None blocks local development of M4. **All must be closed before any release.**
+
+| # | Requirement | Where |
+|---|---|---|
+| R1 | A stranger can use up an address's sign-in limit (50 a day) and lock its owner out (F2) | H2; `app/auth/rate_limit.py` |
+| R2 | A stranger's request cancels a live verification or reset link, and uses the address's three requests an hour | H2; `app/auth/email_tokens.py` |
+| R3 | People behind one IP address share its limits | H2; `app/auth/rate_limit.py` |
+| R4 | One slow mail or database operation holds up the single background worker | [Outside H2](#release-requirements-outside-h2); `app/auth/worker.py` |
+| R5 | No log handler is configured, so security events are not recorded | [Outside H2](#release-requirements-outside-h2); `app/auth/events.py` |
+| R6 | Trusted proxy and client address, email provider, Argon2id measurement and pool sizes | T6 ([§10](#10-outstanding-technical-decisions)) |
 
 **Not part of T3:** account deletion. When M4 adds it, deleting the `app_auth.accounts` row cascades only to `app_auth` rows (nothing outside `app_auth` references it, test-enforced), and the profile tombstone and audit history in `app` are kept as approved.
 
