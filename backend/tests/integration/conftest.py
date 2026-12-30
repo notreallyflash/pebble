@@ -35,6 +35,7 @@ from tests.b3_support import (  # noqa: F401 - shared B3 fixtures
     foreign_rows_fenced,
 )
 from tests.settings_support import make_settings
+from tests.spaces_support import people  # noqa: F401 - shared M4 fixture
 
 APP_URL_ENV = "PEBBLE_DATABASE_URL"
 OWNER_URL_ENV = "PEBBLE_TEST_OWNER_URL"

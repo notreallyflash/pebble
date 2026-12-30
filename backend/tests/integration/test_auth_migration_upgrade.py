@@ -277,6 +277,9 @@ def test_a_link_sent_before_the_upgrade_still_verifies_and_sets_the_password(
     )
     assert verified_at is not None
     assert consumed_at is not None
+    # Accounts older than M4 get their profile from the migration.
+    ((profile,),) = db.rows("SELECT id FROM app.profiles")
+    assert profile == seeded.linked_id
     assert version == 2  # the password stored before the address was proven is replaced
     _assert_only_new_password_signs_in(seeded, seeded.linked_email, seeded.linked_id)
 
