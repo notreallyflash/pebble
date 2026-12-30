@@ -1086,6 +1086,7 @@ None blocks local development of M4. **All must be closed before any release.**
 | R4 | One slow mail or database operation holds up the single background worker | [Outside H2](#release-requirements-outside-h2); `app/auth/worker.py` |
 | R5 | No log handler is configured, so security events are not recorded | [Outside H2](#release-requirements-outside-h2); `app/auth/events.py` |
 | R6 | Trusted proxy and client address, email provider, Argon2id measurement and pool sizes | T6 ([§10](#10-outstanding-technical-decisions)) |
+| R7 | Invitation tokens are part of the API path, so server and proxy access logs must leave out `/v1/invitations/*` paths (a token is useless without a session for the invited address) | Added by M4; T6 |
 
 **Not part of T3:** account deletion. When M4 adds it, deleting the `app_auth.accounts` row cascades only to `app_auth` rows (nothing outside `app_auth` references it, test-enforced), and the profile tombstone and audit history in `app` are kept as approved.
 
