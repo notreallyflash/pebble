@@ -211,7 +211,7 @@ def test_the_conformance_check_can_fail() -> None:
     )
 
 
-def test_the_operation_inventory_is_exactly_health_and_the_auth_routes() -> None:
+def test_the_operation_inventory_is_exactly_health_auth_and_the_m4_routes() -> None:
     schema = json.loads(COMMITTED.read_text(encoding="utf-8"))
     operations = {(method, path) for path, item in schema["paths"].items() for method in item}
     assert operations == {
@@ -228,6 +228,20 @@ def test_the_operation_inventory_is_exactly_health_and_the_auth_routes() -> None
         ("post", "/v1/auth/password-resets"),
         ("post", "/v1/auth/password-resets/complete"),
         ("put", "/v1/auth/password"),
+        ("get", "/v1/me/profile"),
+        ("patch", "/v1/me/profile"),
+        ("get", "/v1/me/spaces"),
+        ("post", "/v1/me/personal-space"),
+        ("post", "/v1/spaces"),
+        ("get", "/v1/spaces/{space_id}"),
+        ("get", "/v1/spaces/{space_id}/members"),
+        ("get", "/v1/spaces/{space_id}/invitations"),
+        ("post", "/v1/spaces/{space_id}/invitations"),
+        ("delete", "/v1/spaces/{space_id}/invitations/{invitation_id}"),
+        ("post", "/v1/spaces/{space_id}/invitations/{invitation_id}/reissue"),
+        ("get", "/v1/invitations/{token}"),
+        ("post", "/v1/invitations/{token}/accept"),
+        ("post", "/v1/invitations/{token}/decline"),
     }
 
 
