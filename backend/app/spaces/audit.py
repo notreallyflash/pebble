@@ -8,21 +8,22 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Final, Literal
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 EntityType = Literal["space", "invitation"]
-Action = Literal["create", "accept", "decline", "revoke", "reissue", "expire"]
+Action = Literal["create", "update", "accept", "decline", "revoke", "reissue", "expire"]
 
 _INSERT: Final = text(
     """
     INSERT INTO app.audit_log
-        (id, space_id, entity_type, entity_id, action, actor_type, actor_profile_id, before, after)
+        (id, space_id, entity_type, entity_id, action, actor_type, actor_profile_id,
+         changed_fields, before, after)
     VALUES (:id, :space_id, :entity_type, :entity_id, :action, :actor_type, :actor,
-            CAST(:before AS jsonb), CAST(:after AS jsonb))
+            CAST(:changed_fields AS text[]), CAST(:before AS jsonb), CAST(:after AS jsonb))
     """
 )
 
@@ -35,6 +36,7 @@ def record(
     entity_id: uuid.UUID,
     action: Action,
     actor: uuid.UUID | None,
+    changed_fields: Sequence[str] | None = None,
     before: Mapping[str, str] | None = None,
     after: Mapping[str, str] | None = None,
 ) -> None:
@@ -49,6 +51,7 @@ def record(
             "action": action,
             "actor_type": "system" if actor is None else "user",
             "actor": actor,
+            "changed_fields": None if changed_fields is None else list(changed_fields),
             "before": None if before is None else json.dumps(dict(before)),
             "after": None if after is None else json.dumps(dict(after)),
         },

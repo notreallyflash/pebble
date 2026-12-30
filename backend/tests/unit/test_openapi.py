@@ -234,6 +234,7 @@ def test_the_operation_inventory_is_exactly_health_auth_and_the_m4_routes() -> N
         ("post", "/v1/me/personal-space"),
         ("post", "/v1/spaces"),
         ("get", "/v1/spaces/{space_id}"),
+        ("patch", "/v1/spaces/{space_id}"),
         ("get", "/v1/spaces/{space_id}/members"),
         ("get", "/v1/spaces/{space_id}/invitations"),
         ("post", "/v1/spaces/{space_id}/invitations"),

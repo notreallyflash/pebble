@@ -139,10 +139,11 @@ def test_runtime_role_holds_only_the_expected_grants(owner_engine: Engine) -> No
         ),
         "auth_requests": ("attempts", "next_attempt_at", "last_error_class"),
     }
-    # M4 (revision b41c7d2e90fa): the app tables and the functions its policies and routes use.
+    # M4 (revisions b41c7d2e90fa and e2a96f4c81d7): the app tables and the functions its
+    # policies and routes use.
     app_update_columns: dict[str, tuple[str, ...]] = {
         "profiles": ("display_name", "preferred_display_currency", "version", "updated_at"),
-        "spaces": (),
+        "spaces": ("name", "primary_currency", "updated_by", "version", "updated_at"),
         "space_members": ("status", "joined_at", "ended_at", "ended_by"),
         "invitations": ("token_hash", "status", "responded_at", "accepted_profile_id"),
         "audit_log": (),

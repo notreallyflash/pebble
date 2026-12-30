@@ -28,7 +28,7 @@ Python service: business rules, authorisation, validation, financial calculation
 | `app/idempotency.py`, `app/money.py` | Idempotency and money helpers (money has no callers yet) | T2 |
 | `app/openapi_export.py`, `openapi.json` | Deterministic OpenAPI export and the committed document | T2 |
 | `app/auth/` | Authentication: primitives (B1), sessions and transport (B2), registration, verification, reset, change, durable request intake, the background worker, email outbox and maintenance (B3) | T3 |
-| `app/spaces/`, `app/api/me.py`, `app/api/spaces.py`, `app/api/invitations.py` | Profiles, personal and family spaces, membership checks, invitations, audit entries | M4 foundation |
+| `app/spaces/`, `app/api/me.py`, `app/api/spaces.py`, `app/api/invitations.py` | Profiles, personal and family spaces, space settings (name, currency), membership checks, invitations, audit entries | M4 foundation |
 | `migrations/versions/20261209_9dc99c11277d_auth_schema.py` | The six B1 `app_auth` tables and their exact runtime grants | T3 |
 | `migrations/versions/20261209_3d86e34029a5_auth_requests.py` | B3: `app_auth.auth_requests`, the durable intake of registration, resend and reset requests (applied to `pebble-local` on 2026-12-10; passed in private CI on 2026-12-27; no hosted database exists) | T3 |
 | `migrations/versions/20261227_7c1f0b9a52de_passwordless_registration.py` | B3: removes `password_hash` and its two checks from `app_auth.auth_requests` (email-only registration; written on 2026-12-27; passed in private CI on ephemeral databases, **not applied to `pebble-local` or any other persistent database**) | T3 |

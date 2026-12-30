@@ -8,7 +8,7 @@ from typing import Any, Final
 from sqlalchemy import Row, text
 from sqlalchemy.orm import Session
 
-from app.errors import Problem
+from app.spaces.access import stale_version
 
 _COLUMNS: Final = "id, display_name, preferred_display_currency, version"
 
@@ -47,10 +47,5 @@ def update_profile(
         },
     ).one_or_none()
     if row is None:
-        raise Problem(
-            409,
-            "stale-version",
-            "Changed since you loaded it",
-            "Fetch the current version and try again.",
-        )
+        raise stale_version()
     return row
