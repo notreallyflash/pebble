@@ -223,6 +223,7 @@ class FakeSession:
         self.statements: list[object] = []
         self.writes: list[tuple[str, dict[str, Any]]] = []
         self.savepoints = 0
+        self.key = uuid.uuid4()
 
     def begin_nested(self) -> Any:
         self.savepoints += 1
@@ -235,6 +236,10 @@ class FakeSession:
             return SimpleNamespace(one_or_none=lambda: self.member)
         if statement is currency._GATE:
             return SimpleNamespace(scalar_one=lambda: self.currency)
+        if statement is transactions._LOCK_KEY:
+            # The creator and the key only: the same lock wherever the request is sent.
+            assert values == {"name": transactions.request_key_lock_name(CALLER, self.key)}
+            return SimpleNamespace()
         if statement is transactions._GET_BY_KEY:
             assert set(values) == {"caller", "key"}  # never narrowed to the space (C53)
             answer = self.by_key[min(self.lookups, len(self.by_key) - 1)] if self.by_key else None
@@ -284,9 +289,8 @@ class FakeSession:
             "latest_date": LIMIT,
             **changes,
         }
-        return transactions.create_transaction(
-            session, CALLER, space, key=key or uuid.uuid4(), **request
-        )
+        self.key = key or uuid.uuid4()
+        return transactions.create_transaction(session, CALLER, space, key=self.key, **request)
 
 
 def _refused(action: Any) -> Problem:
@@ -304,9 +308,11 @@ def test_any_member_creates_and_the_steps_run_in_the_decided_order(role: str) ->
     session = FakeSession(role)
     result = session.create(note="Market")
     assert result.status_code == 201
-    # C53 and C39: key, space lock, key again, wallet lock, checks; C56: the savepoint comes
-    # after both locks and holds the three writes.
+    # C53 and C39: key, key lock and key again, space lock, key again, wallet lock, checks;
+    # C56: the savepoint comes after every lock and holds the three writes.
     assert session.statements[1:] == [
+        transactions._GET_BY_KEY,
+        transactions._LOCK_KEY,
         transactions._GET_BY_KEY,
         currency._GATE,
         transactions._GET_BY_KEY,
@@ -376,6 +382,7 @@ def test_a_repeat_answers_from_the_first_lookup_without_any_lock_or_check() -> N
     problem = _refused(lambda: other.create(key, amount=Decimal("99")))
     assert (problem.status, problem.slug) == (409, "idempotency-key-reuse")
     assert currency._GATE not in other.statements
+    assert transactions._LOCK_KEY not in other.statements
     assert other.writes == []
 
 
@@ -384,16 +391,58 @@ def test_a_request_that_committed_during_the_wait_is_found_by_the_second_lookup(
     key = uuid.uuid4()
     original = first.create(key).record
 
-    waited = FakeSession()
-    waited.by_key = [None, original]  # not there; there once the space lock was granted
-    again = waited.create(key)
+    # Not there; there once the key lock was granted. The request it waited for may have
+    # been sent to any space, so nothing of this space is locked or checked first: every
+    # refusal of a first creation would be wrong here.
+    waited = FakeSession(archived=True, currency="SEK", category=None, opening_date=None)
+    waited.by_key = [None, original]
+    again = waited.create(key, expected_currency="EUR")
     assert (again.status_code, again.record) == (200, original)
     assert waited.statements[1:] == [
+        transactions._GET_BY_KEY,
+        transactions._LOCK_KEY,
+        transactions._GET_BY_KEY,
+    ]
+    assert waited.writes == [] and waited.savepoints == 0
+
+    # The same key with other content, found after the wait: the key's refusal, not this
+    # space's.
+    other = FakeSession(currency="SEK", opening_date=None)
+    other.by_key = [None, original]
+    problem = _refused(lambda: other.create(key, amount=Decimal("99"), expected_currency="EUR"))
+    assert (problem.status, problem.slug) == (409, "idempotency-key-reuse")
+    assert currency._GATE not in other.statements
+
+    # C53, step 4 is kept: a row that appears only after the space lock is still found.
+    late = FakeSession()
+    late.by_key = [None, None, original]
+    again = late.create(key)
+    assert (again.status_code, again.record) == (200, original)
+    assert late.statements[1:] == [
+        transactions._GET_BY_KEY,
+        transactions._LOCK_KEY,
         transactions._GET_BY_KEY,
         currency._GATE,
         transactions._GET_BY_KEY,
     ]
-    assert waited.writes == [] and waited.savepoints == 0
+    assert late.writes == [] and late.savepoints == 0
+
+
+def test_the_key_lock_is_the_creators_and_comes_before_the_space_lock() -> None:
+    key, other = uuid.uuid4(), uuid.uuid4()
+    name = transactions.request_key_lock_name(CALLER, key)
+    assert name == f"pebble:transaction-key:{CALLER}:{key}"
+    assert str(SPACE) not in name  # the same lock in every space of the creator
+    assert name != transactions.request_key_lock_name(CALLER, other)
+    assert name != transactions.request_key_lock_name(uuid.uuid4(), key)  # never another user's
+    # A transaction-level lock: it ends with the request and needs no session state.
+    assert "pg_advisory_xact_lock" in str(transactions._LOCK_KEY)
+
+    session = FakeSession()
+    session.create(key)
+    assert _order(
+        session, transactions._LOCK_KEY, currency._GATE, transactions._LOCK_WALLET, "savepoint"
+    ) == [transactions._LOCK_KEY, currency._GATE, transactions._LOCK_WALLET, "savepoint"]
 
 
 def test_a_transaction_without_a_receipt_is_a_server_error_not_a_rebuilt_answer() -> None:
@@ -409,6 +458,7 @@ def test_outsiders_archived_spaces_and_other_currencies_write_nothing() -> None:
     outsider = FakeSession(None)
     assert _refused(outsider.create).slug == "not-found"
     assert transactions._GET_BY_KEY not in outsider.statements  # authorised first (C38)
+    assert transactions._LOCK_KEY not in outsider.statements
 
     archived = FakeSession(archived=True)
     assert (_refused(archived.create).status, _refused(archived.create).slug) == (

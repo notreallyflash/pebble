@@ -20,6 +20,7 @@ import pytest
 from sqlalchemy import Connection, Engine, text
 
 from app.finance import dates
+from app.finance.transactions import _LOCK_KEY, request_key_lock_name
 from app.idempotency import request_hash
 from tests.spaces_support import People, Person
 
@@ -105,10 +106,7 @@ def stored_hash(body: dict[str, Any], space_id: str) -> bytes:
 
 def lock_request_key(connection: Connection, person: Person, key: str) -> None:
     """The first lock of a creation: the creator's request key, whatever the space."""
-    connection.execute(
-        text("SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(:name, 0))"),
-        {"name": f"pebble:transaction-key:{person.id}:{uuid.UUID(key)}"},
-    )
+    connection.execute(_LOCK_KEY, {"name": request_key_lock_name(person.id, uuid.UUID(key))})
 
 
 def wait_until_blocked_by(
