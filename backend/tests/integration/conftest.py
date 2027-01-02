@@ -34,6 +34,7 @@ from tests.b3_support import (  # noqa: F401 - shared B3 fixtures
     captured,
     foreign_rows_fenced,
 )
+from tests.finance_support import server_today  # noqa: F401 - shared M5 fixture
 from tests.settings_support import make_settings
 from tests.spaces_support import people  # noqa: F401 - shared M4 fixture
 

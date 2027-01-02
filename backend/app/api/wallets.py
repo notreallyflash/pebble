@@ -19,9 +19,11 @@ from pydantic.json_schema import SkipJsonSchema
 from sqlalchemy import Row
 
 from app.api.auth import NO_STORE, READ_SECURITY, UNSAFE_SECURITY
+from app.api.problems import declared
 from app.auth.dependencies import CurrentSession
 from app.db.session import DbSession
 from app.finance import wallets
+from app.finance.dates import LatestAcceptedDate
 from app.money import Amount
 from app.spaces.access import require_member
 from app.spaces.fields import Currency, Name
@@ -41,9 +43,11 @@ OpeningBalance = Annotated[
 ]
 OpeningDate = Annotated[
     date,
-    # Stored as entered. The server does not know the user's time zone, so it compares the
-    # date with no clock; whether a future date is refused is an open product decision.
-    Field(description="The day the opening balance was true, as the user entered it."),
+    # Stored as entered. The server does not know the user's time zone: app.finance.dates.
+    Field(
+        description="The day the opening balance was true, as the user entered it. Not later"
+        " than the current date in the earliest time zone (UTC+14): `422 future-date`."
+    ),
 ]
 
 
@@ -153,7 +157,16 @@ def read_wallets(
     "",
     response_model=WalletView,
     status_code=201,
-    responses={200: {"model": WalletView, "description": "Repeated request; nothing written"}},
+    responses={
+        200: {"model": WalletView, "description": "Repeated request; nothing written"},
+        **declared(
+            "not-found",
+            "space-archived",
+            "currency-changed",
+            "idempotency-key-reuse",
+            "future-date",
+        ),
+    },
     openapi_extra=UNSAFE_SECURITY,
 )
 def create_wallet(
@@ -162,12 +175,14 @@ def create_wallet(
     space_id: UUID,
     body: WalletRequest,
     response: Response,
+    latest_date: LatestAcceptedDate,
 ) -> WalletView:
     """Create a wallet with its opening balance (any member).
 
     The space's first wallet fixes its currency for good. `409 currency-changed` when the
     space no longer uses `expected_primary_currency`: nothing is created, and the current
-    currency is in `primary_currency`."""
+    currency is in `primary_currency`. `422 future-date` when `opening_date` is after the
+    server's limit, which is in `latest_accepted_date`."""
     space = require_member(session, current.account_id, space_id)
     result = wallets.create_wallet(
         session,
@@ -178,6 +193,7 @@ def create_wallet(
         opening_balance=body.opening_balance,
         opening_date=body.opening_date,
         expected_currency=body.expected_primary_currency,
+        latest_date=latest_date,
     )
     response.status_code = result.status_code
     response.headers.update({**NO_STORE, **result.headers})
@@ -198,7 +214,20 @@ def read_wallet(
     return _view(wallets.get_wallet(session, space, wallet_id))
 
 
-@router.patch("/{wallet_id}", response_model=WalletView, openapi_extra=UNSAFE_SECURITY)
+@router.patch(
+    "/{wallet_id}",
+    response_model=WalletView,
+    responses=declared(
+        "owner-required",
+        "not-found",
+        "space-archived",
+        "stale-version",
+        "opening-date-after-transaction",
+        "future-date",
+        "opening-balance-required",
+    ),
+    openapi_extra=UNSAFE_SECURITY,
+)
 def update_wallet(
     session: DbSession,
     current: CurrentSession,
@@ -206,16 +235,27 @@ def update_wallet(
     wallet_id: UUID,
     body: WalletUpdate,
     response: Response,
+    latest_date: LatestAcceptedDate,
 ) -> WalletView:
     """Rename a wallet (the Owner, or the member who created it) or correct its opening
     balance and date (Owner only).
 
-    A stale `version` is refused with `409 stale-version`."""
+    A stale `version` is refused with `409 stale-version`. An opening date moves earlier only
+    together with `opening_balance`, which may equal the current one
+    (`422 opening-balance-required`), and later only up to the wallet's first transaction
+    (`409 opening-date-after-transaction`, with `earliest_transaction_date`). A date after
+    the server's limit is `422 future-date`, with `latest_accepted_date`."""
     space = require_member(session, current.account_id, space_id)
     # Read from the model, not model_dump: a dumped amount is a string, not a Decimal.
     changes = {name: getattr(body, name) for name in body.model_fields_set - {"version"}}
     row = wallets.update_wallet(
-        session, current.account_id, space, wallet_id, version=body.version, changes=changes
+        session,
+        current.account_id,
+        space,
+        wallet_id,
+        version=body.version,
+        changes=changes,
+        latest_date=latest_date,
     )
     response.headers.update(NO_STORE)
     return _view(row)

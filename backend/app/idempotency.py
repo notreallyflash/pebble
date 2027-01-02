@@ -159,6 +159,15 @@ def is_unique_violation_on(error: IntegrityError, constraint: str) -> bool:
     return getattr(diagnostic, "constraint_name", None) == constraint
 
 
+def replay[T](existing: tuple[T, bytes], payload_hash: bytes) -> CreateResult[T]:
+    """The answer to a key that was used before: the stored record for the same request,
+    ``409 idempotency-key-reuse`` for another one."""
+    record, stored_hash = existing
+    if not hmac.compare_digest(stored_hash, payload_hash):
+        raise idempotency_key_reuse()
+    return CreateResult(record, replayed=True)
+
+
 class SavepointSession(Protocol):
     """The part of ``sqlalchemy.orm.Session`` the helper needs."""
 
@@ -197,7 +206,4 @@ def insert_or_replay[T](
                 ) from error
         else:
             return CreateResult(record, replayed=False)
-    record, stored_hash = existing
-    if not hmac.compare_digest(stored_hash, payload_hash):
-        raise idempotency_key_reuse()
-    return CreateResult(record, replayed=True)
+    return replay(existing, payload_hash)

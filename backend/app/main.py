@@ -38,7 +38,7 @@ from fastapi import FastAPI
 from fastapi.openapi.utils import get_openapi
 from starlette.concurrency import run_in_threadpool
 
-from app.api import auth, health, invitations, me, spaces, wallets
+from app.api import auth, categories, health, invitations, me, spaces, transactions, wallets
 from app.auth.cors import ExactOriginCORSMiddleware
 from app.auth.runtime import AuthRuntime
 from app.auth.transport import CSRF_HEADER, SESSION_COOKIE
@@ -96,6 +96,8 @@ def _problem_responses(schema: dict[str, Any]) -> dict[str, Any]:
     * Operations that accept input (parameters or a body) also declare ``422`` with the exact
       ``ValidationProblemDetails`` body. FastAPI omits its own 422 (``HTTPValidationError``)
       when a ``default`` response exists, and that schema would be wrong for Pebble anyway.
+    * An operation that declares further ``422`` problem types (``app.api.problems``) keeps
+      their description: its ``422`` body is the validation problem or a plain problem.
     """
     needs_validation_schema = False
     for path_item in schema.get("paths", {}).values():
@@ -107,14 +109,25 @@ def _problem_responses(schema: dict[str, Any]) -> dict[str, Any]:
                     PROBLEM_MEDIA_TYPE: default["content"].pop("application/json"),
                 }
             if operation.get("parameters") or operation.get("requestBody"):
-                responses["422"] = {
-                    "description": "Validation failed",
-                    "content": {
+                validation = {"$ref": _SCHEMA_REF.format(model="ValidationProblemDetails")}
+                named = responses.get("422")
+                if named is None:
+                    responses["422"] = {
+                        "description": "Validation failed",
+                        "content": {PROBLEM_MEDIA_TYPE: {"schema": validation}},
+                    }
+                else:
+                    named["description"] = f"Validation failed. {named['description']}"
+                    named["content"] = {
                         PROBLEM_MEDIA_TYPE: {
-                            "schema": {"$ref": _SCHEMA_REF.format(model="ValidationProblemDetails")}
+                            "schema": {
+                                "anyOf": [
+                                    validation,
+                                    {"$ref": _SCHEMA_REF.format(model="ProblemDetails")},
+                                ]
+                            }
                         }
-                    },
-                }
+                    }
                 needs_validation_schema = True
     if needs_validation_schema:
         model_schema = ValidationProblemDetails.model_json_schema(
@@ -181,6 +194,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(spaces.router)
     app.include_router(invitations.router)
     app.include_router(wallets.router)
+    app.include_router(categories.router)
+    app.include_router(transactions.router)
 
     def openapi() -> dict[str, Any]:
         if app.openapi_schema is None:

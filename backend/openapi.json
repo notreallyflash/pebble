@@ -74,6 +74,161 @@
         "title": "AndroidSignInResponse",
         "type": "object"
       },
+      "CategoryList": {
+        "description": "Active categories only, each type in the order a picker shows it: the caller's four\nmost recently used first (latest first), then the predefined ones in their fixed order, then\nthe added ones, oldest first.",
+        "properties": {
+          "expense": {
+            "items": {
+              "$ref": "#/components/schemas/CategoryView"
+            },
+            "title": "Expense",
+            "type": "array"
+          },
+          "income": {
+            "items": {
+              "$ref": "#/components/schemas/CategoryView"
+            },
+            "title": "Income",
+            "type": "array"
+          }
+        },
+        "required": [
+          "expense",
+          "income"
+        ],
+        "title": "CategoryList",
+        "type": "object"
+      },
+      "CategoryRename": {
+        "additionalProperties": false,
+        "description": "``version`` is the one last read.",
+        "properties": {
+          "name": {
+            "maxLength": 400,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "version": {
+            "maximum": 2147483647.0,
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "name"
+        ],
+        "title": "CategoryRename",
+        "type": "object"
+      },
+      "CategoryRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "client_request_id": {
+            "format": "uuid",
+            "title": "Client Request Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "expense",
+              "income"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 400,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "client_request_id",
+          "kind",
+          "name"
+        ],
+        "title": "CategoryRequest",
+        "type": "object"
+      },
+      "CategoryView": {
+        "properties": {
+          "archived": {
+            "title": "Archived",
+            "type": "boolean"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "domain_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Identifies a predefined category whatever it is renamed to. Null for a category the Owner added.",
+            "title": "Domain Key"
+          },
+          "icon_key": {
+            "description": "A semantic key, not a file name. A client that does not know a key shows its generic icon.",
+            "title": "Icon Key",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "expense",
+              "income"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "recently_used": {
+            "description": "True for the caller's four most recently used categories of this type in this space, which come first in the list. Always false outside the list.",
+            "title": "Recently Used",
+            "type": "boolean"
+          },
+          "space_id": {
+            "format": "uuid",
+            "title": "Space Id",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "space_id",
+          "kind",
+          "name",
+          "domain_key",
+          "icon_key",
+          "recently_used",
+          "archived",
+          "version",
+          "created_at"
+        ],
+        "title": "CategoryView",
+        "type": "object"
+      },
       "CurrentSessionResponse": {
         "properties": {
           "account": {
@@ -616,6 +771,128 @@
         "title": "ProfileView",
         "type": "object"
       },
+      "RecentTransaction": {
+        "properties": {
+          "amount": {
+            "format": "decimal",
+            "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+            "title": "Amount",
+            "type": "string"
+          },
+          "category_archived": {
+            "title": "Category Archived",
+            "type": "boolean"
+          },
+          "category_icon_key": {
+            "title": "Category Icon Key",
+            "type": "string"
+          },
+          "category_id": {
+            "format": "uuid",
+            "title": "Category Id",
+            "type": "string"
+          },
+          "category_name": {
+            "description": "The category's current name, also if archived.",
+            "title": "Category Name",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "format": "uuid",
+            "title": "Created By",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "occurred_on": {
+            "format": "date",
+            "title": "Occurred On",
+            "type": "string"
+          },
+          "space_id": {
+            "format": "uuid",
+            "title": "Space Id",
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "income",
+              "expense"
+            ],
+            "title": "Type",
+            "type": "string"
+          },
+          "wallet_id": {
+            "format": "uuid",
+            "title": "Wallet Id",
+            "type": "string"
+          },
+          "wallet_name": {
+            "title": "Wallet Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "space_id",
+          "type",
+          "amount",
+          "occurred_on",
+          "wallet_id",
+          "category_id",
+          "note",
+          "created_by",
+          "created_at",
+          "category_name",
+          "category_icon_key",
+          "category_archived",
+          "wallet_name"
+        ],
+        "title": "RecentTransaction",
+        "type": "object"
+      },
+      "RecentTransactions": {
+        "description": "The latest first: by `occurred_on`, then by when it was recorded, then by `id`.",
+        "properties": {
+          "currency": {
+            "description": "The space's currency; every amount here is in it.",
+            "title": "Currency",
+            "type": "string"
+          },
+          "transactions": {
+            "items": {
+              "$ref": "#/components/schemas/RecentTransaction"
+            },
+            "title": "Transactions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "currency",
+          "transactions"
+        ],
+        "title": "RecentTransactions",
+        "type": "object"
+      },
       "SessionView": {
         "properties": {
           "absolute_expires_at": {
@@ -804,6 +1081,196 @@
         "title": "TokenRequest",
         "type": "object"
       },
+      "TransactionCreated": {
+        "description": "What quick entry shows after saving. A repeated request returns this exactly as it\nwas first sent, so `wallet_balance` is the balance of that moment; read the wallet for\nthe latest one.",
+        "properties": {
+          "currency": {
+            "description": "The space's currency; every amount here is in it.",
+            "title": "Currency",
+            "type": "string"
+          },
+          "transaction": {
+            "$ref": "#/components/schemas/TransactionView"
+          },
+          "wallet_balance": {
+            "description": "The wallet's balance once this transaction was recorded.",
+            "format": "decimal",
+            "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+            "title": "Wallet Balance",
+            "type": "string"
+          },
+          "warnings": {
+            "description": "`negative_balance`: the wallet now holds less than zero. Allowed, but worth showing.",
+            "items": {
+              "const": "negative_balance",
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "transaction",
+          "wallet_balance",
+          "currency",
+          "warnings"
+        ],
+        "title": "TransactionCreated",
+        "type": "object"
+      },
+      "TransactionRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "description": "Greater than zero; the type says whether it is income or an expense. No more decimal places than the space's currency has; more are refused, never rounded.",
+            "format": "decimal",
+            "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+            "title": "Amount",
+            "type": "string"
+          },
+          "category_id": {
+            "description": "An active category of this space and of `type`.",
+            "format": "uuid",
+            "title": "Category Id",
+            "type": "string"
+          },
+          "client_request_id": {
+            "format": "uuid",
+            "title": "Client Request Id",
+            "type": "string"
+          },
+          "expected_primary_currency": {
+            "description": "The space's currency as the client last displayed it. If the space now uses another one, nothing is created (`409 currency-changed`).",
+            "maxLength": 3,
+            "minLength": 3,
+            "title": "Expected Primary Currency",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional, at most 500 characters on one line. A blank note is no note.",
+            "title": "Note"
+          },
+          "occurred_on": {
+            "description": "The day it happened, as the user entered it. Not before the wallet's opening date and not after the current date in the earliest time zone (UTC+14).",
+            "format": "date",
+            "title": "Occurred On",
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "income",
+              "expense"
+            ],
+            "title": "Type",
+            "type": "string"
+          },
+          "wallet_id": {
+            "description": "A wallet of this space. Always named by the client: the server never picks one.",
+            "format": "uuid",
+            "title": "Wallet Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "client_request_id",
+          "type",
+          "amount",
+          "category_id",
+          "wallet_id",
+          "occurred_on",
+          "expected_primary_currency"
+        ],
+        "title": "TransactionRequest",
+        "type": "object"
+      },
+      "TransactionView": {
+        "properties": {
+          "amount": {
+            "format": "decimal",
+            "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+            "title": "Amount",
+            "type": "string"
+          },
+          "category_id": {
+            "format": "uuid",
+            "title": "Category Id",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "format": "uuid",
+            "title": "Created By",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "occurred_on": {
+            "format": "date",
+            "title": "Occurred On",
+            "type": "string"
+          },
+          "space_id": {
+            "format": "uuid",
+            "title": "Space Id",
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "income",
+              "expense"
+            ],
+            "title": "Type",
+            "type": "string"
+          },
+          "wallet_id": {
+            "format": "uuid",
+            "title": "Wallet Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "space_id",
+          "type",
+          "amount",
+          "occurred_on",
+          "wallet_id",
+          "category_id",
+          "note",
+          "created_by",
+          "created_at"
+        ],
+        "title": "TransactionView",
+        "type": "object"
+      },
       "ValidationIssue": {
         "additionalProperties": false,
         "description": "One invalid input: where it is and why it failed. Never the submitted value.",
@@ -933,7 +1400,7 @@
             "type": "string"
           },
           "opening_date": {
-            "description": "The day the opening balance was true, as the user entered it.",
+            "description": "The day the opening balance was true, as the user entered it. Not later than the current date in the earliest time zone (UTC+14): `422 future-date`.",
             "format": "date",
             "title": "Opening Date",
             "type": "string"
@@ -966,7 +1433,7 @@
             "type": "string"
           },
           "opening_date": {
-            "description": "The day the opening balance was true, as the user entered it.",
+            "description": "The day the opening balance was true, as the user entered it. Not later than the current date in the earliest time zone (UTC+14): `422 future-date`.",
             "format": "date",
             "title": "Opening Date",
             "type": "string"
@@ -2303,6 +2770,405 @@
         ]
       }
     },
+    "/v1/spaces/{space_id}/categories": {
+      "get": {
+        "description": "The space's active categories for the caller (any member).",
+        "operationId": "read_categories_v1_spaces__space_id__categories_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "space_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Space Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CategoryList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Problem types: `urn:pebble:problem:not-found`: no such space, or the caller is not an active member of it."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetails"
+                }
+              }
+            },
+            "description": "Validation failed"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerToken": []
+          }
+        ],
+        "summary": "Read Categories",
+        "tags": [
+          "categories"
+        ]
+      },
+      "post": {
+        "description": "Add a category (Owner only). It gets the generic icon.",
+        "operationId": "create_category_v1_spaces__space_id__categories_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "space_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Space Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CategoryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CategoryView"
+                }
+              }
+            },
+            "description": "Repeated request; nothing written"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CategoryView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Problem types: `urn:pebble:problem:owner-required`: only the Owner can do this."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Problem types: `urn:pebble:problem:not-found`: no such space, or the caller is not an active member of it."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Problem types: `urn:pebble:problem:space-archived`: the space is archived and accepts no changes; `urn:pebble:problem:idempotency-key-reuse`: `client_request_id` was already used with a different request; `urn:pebble:problem:category-name-taken`: an active category of this type already has this name, whatever the letter case."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetails"
+                }
+              }
+            },
+            "description": "Validation failed"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "security": [
+          {
+            "csrfToken": [],
+            "sessionCookie": []
+          },
+          {
+            "bearerToken": []
+          }
+        ],
+        "summary": "Create Category",
+        "tags": [
+          "categories"
+        ]
+      }
+    },
+    "/v1/spaces/{space_id}/categories/{category_id}": {
+      "patch": {
+        "description": "Rename a category (Owner only). A predefined category keeps its keys.",
+        "operationId": "rename_category_v1_spaces__space_id__categories__category_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "space_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Space Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "category_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Category Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CategoryRename"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CategoryView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Problem types: `urn:pebble:problem:owner-required`: only the Owner can do this."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Problem types: `urn:pebble:problem:not-found`: no such space, or the caller is not an active member of it."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Problem types: `urn:pebble:problem:space-archived`: the space is archived and accepts no changes; `urn:pebble:problem:stale-version`: `version` is not the current one; read again; `urn:pebble:problem:category-archived`: the category is archived; `urn:pebble:problem:category-name-taken`: an active category of this type already has this name, whatever the letter case."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetails"
+                }
+              }
+            },
+            "description": "Validation failed"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "security": [
+          {
+            "csrfToken": [],
+            "sessionCookie": []
+          },
+          {
+            "bearerToken": []
+          }
+        ],
+        "summary": "Rename Category",
+        "tags": [
+          "categories"
+        ]
+      }
+    },
+    "/v1/spaces/{space_id}/categories/{category_id}/archive": {
+      "post": {
+        "description": "Archive a category (Owner only). It can no longer be chosen; its transactions keep\ntheir label. Repeating the request returns the same answer and writes nothing.",
+        "operationId": "archive_category_v1_spaces__space_id__categories__category_id__archive_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "space_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Space Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "category_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Category Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CategoryView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Problem types: `urn:pebble:problem:owner-required`: only the Owner can do this."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Problem types: `urn:pebble:problem:not-found`: no such space, or the caller is not an active member of it."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Problem types: `urn:pebble:problem:space-archived`: the space is archived and accepts no changes; `urn:pebble:problem:last-active-category`: the last active category of a type cannot be archived."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetails"
+                }
+              }
+            },
+            "description": "Validation failed"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "security": [
+          {
+            "csrfToken": [],
+            "sessionCookie": []
+          },
+          {
+            "bearerToken": []
+          }
+        ],
+        "summary": "Archive Category",
+        "tags": [
+          "categories"
+        ]
+      }
+    },
     "/v1/spaces/{space_id}/invitations": {
       "get": {
         "description": "Unanswered invitations, expired ones included (Owner only).",
@@ -2647,6 +3513,200 @@
         ]
       }
     },
+    "/v1/spaces/{space_id}/transactions": {
+      "get": {
+        "description": "The space's most recent transactions (any member).",
+        "operationId": "read_recent_transactions_v1_spaces__space_id__transactions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "space_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Space Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many of the most recent transactions to return.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "description": "How many of the most recent transactions to return.",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecentTransactions"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Problem types: `urn:pebble:problem:not-found`: no such space, or the caller is not an active member of it."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetails"
+                }
+              }
+            },
+            "description": "Validation failed"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerToken": []
+          }
+        ],
+        "summary": "Read Recent Transactions",
+        "tags": [
+          "transactions"
+        ]
+      },
+      "post": {
+        "description": "Record one income or expense (any member).\n\nThe space's first financial record fixes its currency for good. A refused request writes\nnothing. Sending the same request again returns the first response with `200` and\n`Idempotent-Replayed: true`, whatever has changed since.",
+        "operationId": "create_transaction_v1_spaces__space_id__transactions_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "space_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Space Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransactionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransactionCreated"
+                }
+              }
+            },
+            "description": "Repeated request: the first response as it was; nothing written"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransactionCreated"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Problem types: `urn:pebble:problem:not-found`: no such space, or the caller is not an active member of it."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Problem types: `urn:pebble:problem:space-archived`: the space is archived and accepts no changes; `urn:pebble:problem:currency-changed`: the space does not use `expected_primary_currency`; carries `primary_currency` and `expected_primary_currency`; `urn:pebble:problem:idempotency-key-reuse`: `client_request_id` was already used with a different request; `urn:pebble:problem:before-opening-date`: `occurred_on` is before the wallet's opening date; carries `opening_date`; `urn:pebble:problem:category-archived`: the category is archived."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ValidationProblemDetails"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ProblemDetails"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Validation failed. Problem types: `urn:pebble:problem:future-date`: the date is after the current date in the earliest time zone (UTC+14); carries `latest_accepted_date`; `urn:pebble:problem:unknown-wallet`: `wallet_id` is not a wallet of this space; `urn:pebble:problem:unknown-category`: `category_id` is not a category of this space; `urn:pebble:problem:category-type-mismatch`: the category is of the other type."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Problem details (RFC 9457)"
+          }
+        },
+        "security": [
+          {
+            "csrfToken": [],
+            "sessionCookie": []
+          },
+          {
+            "bearerToken": []
+          }
+        ],
+        "summary": "Create Transaction",
+        "tags": [
+          "transactions"
+        ]
+      }
+    },
     "/v1/spaces/{space_id}/wallets": {
       "get": {
         "description": "The space's wallets with their balances, oldest first, and whether its currency is\nfixed yet.",
@@ -2709,7 +3769,7 @@
         ]
       },
       "post": {
-        "description": "Create a wallet with its opening balance (any member).\n\nThe space's first wallet fixes its currency for good. `409 currency-changed` when the\nspace no longer uses `expected_primary_currency`: nothing is created, and the current\ncurrency is in `primary_currency`.",
+        "description": "Create a wallet with its opening balance (any member).\n\nThe space's first wallet fixes its currency for good. `409 currency-changed` when the\nspace no longer uses `expected_primary_currency`: nothing is created, and the current\ncurrency is in `primary_currency`. `422 future-date` when `opening_date` is after the\nserver's limit, which is in `latest_accepted_date`.",
         "operationId": "create_wallet_v1_spaces__space_id__wallets_post",
         "parameters": [
           {
@@ -2754,15 +3814,42 @@
             },
             "description": "Successful Response"
           },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Problem types: `urn:pebble:problem:not-found`: no such space, or the caller is not an active member of it."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Problem types: `urn:pebble:problem:space-archived`: the space is archived and accepts no changes; `urn:pebble:problem:currency-changed`: the space does not use `expected_primary_currency`; carries `primary_currency` and `expected_primary_currency`; `urn:pebble:problem:idempotency-key-reuse`: `client_request_id` was already used with a different request."
+          },
           "422": {
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ValidationProblemDetails"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ValidationProblemDetails"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ProblemDetails"
+                    }
+                  ]
                 }
               }
             },
-            "description": "Validation failed"
+            "description": "Validation failed. Problem types: `urn:pebble:problem:future-date`: the date is after the current date in the earliest time zone (UTC+14); carries `latest_accepted_date`."
           },
           "default": {
             "content": {
@@ -2862,7 +3949,7 @@
         ]
       },
       "patch": {
-        "description": "Rename a wallet (the Owner, or the member who created it) or correct its opening\nbalance and date (Owner only).\n\nA stale `version` is refused with `409 stale-version`.",
+        "description": "Rename a wallet (the Owner, or the member who created it) or correct its opening\nbalance and date (Owner only).\n\nA stale `version` is refused with `409 stale-version`. An opening date moves earlier only\ntogether with `opening_balance`, which may equal the current one\n(`422 opening-balance-required`), and later only up to the wallet's first transaction\n(`409 opening-date-after-transaction`, with `earliest_transaction_date`). A date after\nthe server's limit is `422 future-date`, with `latest_accepted_date`.",
         "operationId": "update_wallet_v1_spaces__space_id__wallets__wallet_id__patch",
         "parameters": [
           {
@@ -2907,15 +3994,52 @@
             },
             "description": "Successful Response"
           },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Problem types: `urn:pebble:problem:owner-required`: only the Owner can do this."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Problem types: `urn:pebble:problem:not-found`: no such space, or the caller is not an active member of it."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Problem types: `urn:pebble:problem:space-archived`: the space is archived and accepts no changes; `urn:pebble:problem:stale-version`: `version` is not the current one; read again; `urn:pebble:problem:opening-date-after-transaction`: the wallet has a transaction before the new opening date; carries `earliest_transaction_date`."
+          },
           "422": {
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ValidationProblemDetails"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ValidationProblemDetails"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ProblemDetails"
+                    }
+                  ]
                 }
               }
             },
-            "description": "Validation failed"
+            "description": "Validation failed. Problem types: `urn:pebble:problem:future-date`: the date is after the current date in the earliest time zone (UTC+14); carries `latest_accepted_date`; `urn:pebble:problem:opening-balance-required`: an earlier `opening_date` needs `opening_balance` in the same request."
           },
           "default": {
             "content": {

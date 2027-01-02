@@ -14,8 +14,8 @@ from typing import Final, Literal
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-EntityType = Literal["space", "invitation", "wallet"]
-Action = Literal["create", "update", "accept", "decline", "revoke", "reissue", "expire"]
+EntityType = Literal["space", "invitation", "wallet", "category", "transaction"]
+Action = Literal["create", "update", "archive", "accept", "decline", "revoke", "reissue", "expire"]
 
 _INSERT: Final = text(
     """

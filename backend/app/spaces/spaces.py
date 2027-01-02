@@ -6,6 +6,9 @@
 * **Family space:** created by request with an idempotency key; the creator becomes its Owner
   in the same transaction. A deferred database trigger checks the one-active-Owner rule at
   commit.
+* **Categories:** both creations give the space its sixteen seeded categories in the same
+  transaction (``app.finance.categories.seed``). That is not a financial record: the
+  currency stays unlocked.
 * **Changes:** the Owner renames a space or changes its currency (D2), with the ``version``
   last read. Once ``currency_locked_at`` is set (the first financial record), the currency
   never changes again; a database trigger enforces the same rule.
@@ -21,6 +24,7 @@ from sqlalchemy import Row, text
 from sqlalchemy.orm import Session
 
 from app.errors import Problem
+from app.finance import categories
 from app.idempotency import CreateResult, insert_or_replay, request_hash
 from app.spaces import audit
 from app.spaces.access import SpaceAccess, not_found, stale_version
@@ -112,6 +116,7 @@ def open_personal_space(
     ).rowcount  # type: ignore[attr-defined]
     if inserted:
         _add_owner(session, caller, space_id, currency)
+        categories.seed(session, caller, space_id)
     space = session.execute(_GET_PERSONAL, {"caller": caller}).one()
     return CreateResult(space, replayed=not inserted)
 
@@ -139,6 +144,7 @@ def create_family_space(
             },
         )
         _add_owner(session, caller, space_id, currency)
+        categories.seed(session, caller, space_id)
         return get_space(session, caller, space_id)
 
     return insert_or_replay(
