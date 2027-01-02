@@ -11,6 +11,7 @@ Python service: business rules, authorisation, validation, financial calculation
 | T3 | First-party authentication with server-side sessions | Signed off locally at `6994fbc` (2026-12-30); B1 and B2 are in draft PR #11, B3 is not pushed; CI on the merged candidate still required |
 | M4 | Spaces and membership foundation: profiles, personal and family spaces, invitations, row-level security, audit entries | Merged (PR #12, `7642216`); CI passed on 2026-12-30 |
 | M5 slice 1 | Wallets with opening balances, the currency gate and derived balances | Merged (PR #13, `6a869c7`); CI passed on 2027-01-02 |
+| M5 slice 2 | Categories, income and expense transactions with creation receipts, recent transactions | In draft PR #14 (`feat/m5-transactions`), not merged; CI passed on 2027-01-02 |
 
 ## Contents
 
@@ -32,6 +33,8 @@ Python service: business rules, authorisation, validation, financial calculation
 | `app/spaces/`, `app/api/me.py`, `app/api/spaces.py`, `app/api/invitations.py` | Profiles, personal and family spaces, space settings (name, currency), membership checks, invitations, audit entries | M4 foundation |
 | `app/currencies.py` | The supported currencies and the decimal places of each (ISO 4217 minor units); no default for an unknown code. `app/money.py` refuses amounts with more places | M5 slice 1 |
 | `app/finance/`, `app/api/wallets.py` | The currency gate every monetary creation passes (`expected_primary_currency`, `409 currency-changed`, the permanent currency lock) and wallets with opening balances and derived balances | M5 slice 1 |
+| `app/finance/categories.py`, `app/finance/transactions.py`, `app/finance/dates.py`, `app/api/categories.py`, `app/api/transactions.py`, `app/api/problems.py` | Predefined and custom categories (rename, archive, recent four per type), income and expense creation in the order of the [slice 2 specification](../docs/architecture/m5-slice-2-decisions.md) with an immutable receipt per transaction, the latest accepted date, recent transactions, and the problem types each route declares | M5 slice 2 |
+| `migrations/versions/20270102_c7e1a4d95b38_categories_transactions.py` | `app.categories`, `app.transactions`, `app.transaction_receipts` with row-level security, `app.lock_wallet_for_record`, `app.wallet_balances` with income and expenses, the category, transaction and opening-date triggers, and the sixteen predefined categories for every existing space (not applied to any persistent database) | M5 slice 2 |
 | `migrations/versions/20261230_a9d4c3f17b62_wallets.py` | `app.wallets` with row-level security, `app.lock_space_currency`, `app.wallet_balances` and the wallet write trigger (not applied to any persistent database) | M5 slice 1 |
 | `migrations/versions/20261209_9dc99c11277d_auth_schema.py` | The six B1 `app_auth` tables and their exact runtime grants | T3 |
 | `migrations/versions/20261209_3d86e34029a5_auth_requests.py` | B3: `app_auth.auth_requests`, the durable intake of registration, resend and reset requests (applied to `pebble-local` on 2026-12-10; passed in private CI on 2026-12-27; no hosted database exists) | T3 |
@@ -166,7 +169,7 @@ Origin checks, and CSRF tokens do not apply because there is no session.
 - **Settings:** `PEBBLE_SMTP_HOST` (unset: no delivery), `PEBBLE_SMTP_PORT` (587), `PEBBLE_SMTP_SECURITY` (`starttls`, `tls`, or `none` for loopback hosts only), `PEBBLE_SMTP_TIMEOUT_SECONDS` (10), `PEBBLE_MAIL_FROM` and `PEBBLE_WEB_BASE_URL` (both required with a host), `PEBBLE_EMAIL_POLL_INTERVAL_SECONDS` (2), `PEBBLE_MAINTENANCE_ENABLED` (true), `PEBBLE_MAINTENANCE_INTERVAL_SECONDS` (600), `PEBBLE_AUTH_WORKER_ENABLED` (true), `PEBBLE_ENVIRONMENT` (`production`; `development` or `test`). Locally, Mailpit receives everything (SMTP `127.0.0.1:56434`, web UI `http://127.0.0.1:56435`); no real provider is configured in T3.
 - **Events (O17, D4):** the `pebble.auth.events` logger records sign-in, registration, verification, reset, change, revocation, rate-limit, request and email events as JSON with an account ID, a keyed 8-byte IP identifier, a reason from a closed list and, for email, the template and outbox ID; never an address, password, token or raw IP. Request events carry the request ID and never an IP identifier: `auth.request.accepted` (route), `auth.request.failed` (given up or expired), and the outcomes the worker emits, `auth.registration.accepted`, `auth.verification.requested` and `auth.reset.requested`. A blocked attempt is `auth.rate_limited`, which keeps its IP identifier.
 
-**Not implemented:** application tables, RLS policies and RLS isolation tests (M4), financial models and endpoints beyond wallets (M5: categories, transactions, transfers, contributions, activity history), a readiness endpoint, hosted deployment (T6, after O21).
+**Not implemented:** application tables, RLS policies and RLS isolation tests (M4), financial models and endpoints beyond wallets, categories and income and expense creation (M5: editing and deleting transactions, transfers, contributions, archiving wallets, activity history), a readiness endpoint, hosted deployment (T6, after O21).
 
 ## Still to come
 
