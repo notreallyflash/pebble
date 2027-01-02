@@ -513,7 +513,9 @@ def test_membership_invariants_hold_even_for_the_schema_owner(
 
 def test_these_tests_cover_every_app_table(owner_engine: Engine) -> None:
     """A new table must be added to the isolation tests (and to this list). A financial table
-    must also set ``app.spaces.currency_locked_at`` with the space's first financial record."""
+    must also set ``app.spaces.currency_locked_at`` with the space's first financial record.
+    ``wallets`` is covered by ``test_wallet_isolation.py``, which needs spaces whose currency
+    is locked."""
     with owner_engine.connect() as connection:
         tables = connection.execute(
             text(
@@ -521,4 +523,11 @@ def test_these_tests_cover_every_app_table(owner_engine: Engine) -> None:
                 " WHERE c.relnamespace = 'app'::regnamespace AND c.relkind IN ('r', 'p')"
             )
         ).scalars()
-        assert set(tables) == {"profiles", "spaces", "space_members", "invitations", "audit_log"}
+        assert set(tables) == {
+            "profiles",
+            "spaces",
+            "space_members",
+            "invitations",
+            "audit_log",
+            "wallets",
+        }

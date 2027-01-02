@@ -8,6 +8,13 @@
 # local credentials with the same runner developers use (infra/local/dbctl.py), masks
 # them in the log, and throws the whole Compose project away at the end.
 #
+# Zero spend: standard ubuntu-24.04 hosted runners only (free for this public repository),
+# no Actions cache, no artifacts, no registries that need an account, no deployment. The
+# setup-uv cache is switched off explicitly, because the action turns it on by default on
+# hosted runners (enable-cache: auto). enable-cache: false alone stops both restoring and
+# saving in the pinned version; restore-cache and save-cache are set as well so that neither
+# can come back through a changed default.
+#
 # Actions are pinned to full commit SHAs (verified 2026-12-08 against the official
 # repositories' release tags). Update a pin only together with its version comment.
 
@@ -45,8 +52,9 @@ jobs:
         with:
           version: ${{ env.UV_VERSION }}
           python-version: ${{ env.PYTHON_VERSION }}
-          enable-cache: true
-          cache-dependency-glob: backend/uv.lock
+          enable-cache: false
+          restore-cache: false
+          save-cache: false
 
       - name: Lockfile matches pyproject.toml
         run: uv lock --check --project backend
@@ -80,8 +88,9 @@ jobs:
         with:
           version: ${{ env.UV_VERSION }}
           python-version: ${{ env.PYTHON_VERSION }}
-          enable-cache: true
-          cache-dependency-glob: backend/uv.lock
+          enable-cache: false
+          restore-cache: false
+          save-cache: false
 
       - name: Install the locked environment
         run: uv sync --locked --project backend

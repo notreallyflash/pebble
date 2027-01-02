@@ -142,6 +142,18 @@ class ValidationProblemDetails(BaseModel):
     errors: list[ValidationIssue]
 
 
+def validation_problem(location: Sequence[str], message: str) -> Problem:
+    """A 422 with the body of ``ValidationProblemDetails``, for a rule that needs stored state
+    (for example an amount checked against the space's currency). Never pass the input."""
+    return Problem(
+        422,
+        "validation-error",
+        "Validation failed",
+        "The request is not valid.",
+        extensions={"errors": [{"location": list(location), "message": message}]},
+    )
+
+
 def problem_response(problem: Problem) -> JSONResponse:
     return JSONResponse(
         problem.body(),

@@ -65,3 +65,22 @@ def test_database_job_runs_every_t1_step_and_both_suites_twice() -> None:
         "ci-down --yes",
     ]
     assert 'CI: "true"' in DATABASE
+
+
+def test_the_workflow_uses_nothing_that_can_be_billed() -> None:
+    """Zero spend: standard hosted runners only, and no cache, artifact, registry or deploy."""
+    assert re.findall(r"^\s+runs-on: (.+)$", TEXT, re.MULTILINE) == ["ubuntu-24.04"] * 2
+    used = {name for name, _ in re.findall(r"uses: ([\w./-]+)@(\w+)", TEXT)}
+    assert used == {"actions/checkout", "astral-sh/setup-uv"}
+    # setup-uv caches by default on hosted runners (enable-cache: auto, restore-cache: true,
+    # save-cache: auto), so each use switches all three off explicitly.
+    for job in (QUALITY, DATABASE):
+        (inputs,) = re.findall(r"uses: astral-sh/setup-uv@\w+.*\n\s+with:\n((?:\s{10}.+\n)+)", job)
+        settings = dict(re.findall(r"^\s+([\w-]+): (.+)$", inputs, re.MULTILINE))
+        cache = {name: value for name, value in settings.items() if "cache" in name}
+        assert cache == {"enable-cache": "false", "restore-cache": "false", "save-cache": "false"}
+    # Nothing else in the workflow may turn a cache on or use the cache action.
+    assert re.findall(r"^\s+[\w-]*cache[\w-]*: (.+)$", TEXT, re.MULTILINE) == ["false"] * 6
+    assert "actions/cache" not in TEXT
+    for word in ("services:", "container:", "environment:", "docker login", "docker push"):
+        assert word not in TEXT, word
