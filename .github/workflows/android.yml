@@ -1,12 +1,20 @@
 # Pebble Android (android/).
 #
-# Builds the debug app and runs its unit tests. The API client is generated from
+# Build job: builds the debug app and runs its unit tests. The API client is generated from
 # backend/openapi.json during the build, so a change to the API that the app does not follow
-# fails here; that is why a change to the document also starts this workflow.
+# fails here.
 #
-# Zero spend, like ci.yml: one standard ubuntu-24.04 hosted runner (free for this public
+# Journey job: starts the real backend on a disposable PostgreSQL 17 and PgBouncer stack (the
+# same runner and steps as ci.yml), adds one account, and runs the app's own HTTP client and
+# the view models behind its screens against it: sign in, open the personal space, add a
+# wallet, record an expense and income, retry, read the overview, sign out. Because it checks
+# the app against the backend as it is, changes to the backend start this workflow too.
+#
+# Zero spend, like ci.yml: standard ubuntu-24.04 hosted runners (free for this public
 # repository), with the JDK 17 and the Android SDK the runner image already has. No Actions
-# cache, no artifacts, no signing, no secrets, no emulator, no deployment.
+# cache (setup-uv's is switched off as in ci.yml), no artifacts, no signing, no repository
+# secrets, no emulator, no deployment. The journey account's password is a fixed test value
+# in a database that is thrown away with the job.
 #
 # The Gradle wrapper jar is the only committed binary that runs. Its checksum is compared with
 # the one Gradle publishes for 8.13 before it is started, and the wrapper checks the checksum
@@ -18,13 +26,17 @@ on:
   pull_request:
     paths:
       - "android/**"
-      - "backend/openapi.json"
+      - "backend/**"
+      - "infra/**"
+      - "compose.yaml"
       - ".github/workflows/android.yml"
   push:
     branches: [main]
     paths:
       - "android/**"
-      - "backend/openapi.json"
+      - "backend/**"
+      - "infra/**"
+      - "compose.yaml"
       - ".github/workflows/android.yml"
 
 permissions:
@@ -51,3 +63,72 @@ jobs:
       - name: Build the debug app and run the unit tests
         working-directory: android
         run: JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew --no-daemon --stacktrace assembleDebug testDebugUnitTest
+
+  journey:
+    name: Journey against the real backend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CI: "true"
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: The Gradle wrapper is the published 8.13 wrapper
+        run: echo "81a82aaea5abcc8ff68b3dfcb58b3c3c429378efd98e7433460610fecd7ae45f  android/gradle/wrapper/gradle-wrapper.jar" | sha256sum --check --strict
+
+      - name: Set up uv and Python
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.13"
+          python-version: "3.13"
+          enable-cache: false
+          restore-cache: false
+          save-cache: false
+
+      - name: Install the locked environment
+        run: uv sync --locked --project backend
+
+      - name: Start pebble-local (generates ephemeral credentials)
+        run: uv run --locked --project backend python infra/local/dbctl.py up
+
+      - name: Bootstrap roles, schemas, citext, timeouts and SCRAM credentials
+        run: uv run --locked --project backend python infra/local/dbctl.py bootstrap
+
+      - name: Alembic upgrade from an empty database
+        run: uv run --locked --project backend python infra/local/dbctl.py migrate
+
+      - name: Start the backend with one known account
+        run: |
+          nohup uv run --locked --project backend python infra/local/journey_server.py > "$RUNNER_TEMP/backend.log" 2>&1 &
+          for attempt in $(seq 1 90); do
+            if curl --silent --fail http://127.0.0.1:8000/health > /dev/null; then
+              echo "The backend answered after $attempt s."
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "The backend did not start."
+          exit 1
+
+      - name: Run the journey (the app's client and view models against the backend)
+        working-directory: android
+        env:
+          PEBBLE_JOURNEY_URL: http://127.0.0.1:8000
+          PEBBLE_JOURNEY_EMAIL: journey@example.com
+          PEBBLE_JOURNEY_PASSWORD: correct horse battery staple
+        run: JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew --no-daemon --stacktrace testDebugUnitTest --tests 'com.notreallyflash.pebble.journey.JourneyTest'
+
+      - name: Backend log (on failure)
+        if: failure()
+        run: cat "$RUNNER_TEMP/backend.log" || true
+
+      - name: Container logs (on failure)
+        if: failure()
+        run: uv run --locked --project backend python infra/local/dbctl.py logs
+
+      - name: Remove this job's Compose project, network and volume
+        if: always()
+        run: uv run --locked --project backend python infra/local/dbctl.py ci-down --yes
