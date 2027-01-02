@@ -156,6 +156,17 @@ def test_runtime_role_holds_only_the_expected_grants(owner_engine: Engine) -> No
             "version",
             "updated_at",
         ),
+        # M5 slice 2 (revision c7e1a4d95b38).
+        "categories": (
+            "name",
+            "archived_at",
+            "archived_by",
+            "updated_by",
+            "version",
+            "updated_at",
+        ),
+        "transactions": (),
+        "transaction_receipts": (),
     }
     app_functions = (
         "is_active_member(uuid)",
@@ -171,6 +182,7 @@ def test_runtime_role_holds_only_the_expected_grants(owner_engine: Engine) -> No
         "purge_unused_profiles(uuid[])",
         "lock_space_currency(uuid,text)",
         "wallet_balances(uuid)",
+        "lock_wallet_for_record(uuid,uuid)",
     )
     assert sorted(granted) == sorted(
         [
