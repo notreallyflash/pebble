@@ -1,0 +1,53 @@
+# Pebble Android (android/).
+#
+# Builds the debug app and runs its unit tests. The API client is generated from
+# backend/openapi.json during the build, so a change to the API that the app does not follow
+# fails here; that is why a change to the document also starts this workflow.
+#
+# Zero spend, like ci.yml: one standard ubuntu-24.04 hosted runner (free for this public
+# repository), with the JDK 17 and the Android SDK the runner image already has. No Actions
+# cache, no artifacts, no signing, no secrets, no emulator, no deployment.
+#
+# The Gradle wrapper jar is the only committed binary that runs. Its checksum is compared with
+# the one Gradle publishes for 8.13 before it is started, and the wrapper checks the checksum
+# of the distribution it downloads (gradle-wrapper.properties).
+
+name: Android
+
+on:
+  pull_request:
+    paths:
+      - "android/**"
+      - "backend/openapi.json"
+      - ".github/workflows/android.yml"
+  push:
+    branches: [main]
+    paths:
+      - "android/**"
+      - "backend/openapi.json"
+      - ".github/workflows/android.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build and unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: The Gradle wrapper is the published 8.13 wrapper
+        run: echo "81a82aaea5abcc8ff68b3dfcb58b3c3c429378efd98e7433460610fecd7ae45f  android/gradle/wrapper/gradle-wrapper.jar" | sha256sum --check --strict
+
+      - name: Build the debug app and run the unit tests
+        working-directory: android
+        run: JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew --no-daemon --stacktrace assembleDebug testDebugUnitTest

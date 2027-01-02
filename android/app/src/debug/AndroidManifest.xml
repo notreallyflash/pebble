@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Debug builds only: plain HTTP to a backend on the developer's own computer. -->
+    <application android:networkSecurityConfig="@xml/debug_network_security_config" />
+
+</manifest>

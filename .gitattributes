@@ -25,3 +25,4 @@ gradlew text eol=lf
 *.otf binary
 *.keystore binary
 *.jks binary
+*.ttf binary
