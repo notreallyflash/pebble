@@ -1,0 +1,6 @@
+# Build output and machine-specific files. Signing keys and local.properties are ignored by
+# the repository's root .gitignore.
+/build/
+/app/build/
+/.idea/
+*.iml
