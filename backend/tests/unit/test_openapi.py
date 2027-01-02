@@ -211,7 +211,7 @@ def test_the_conformance_check_can_fail() -> None:
     )
 
 
-def test_the_operation_inventory_is_exactly_health_auth_m4_and_wallet_routes() -> None:
+def test_the_operation_inventory_is_exactly_health_auth_m4_and_finance_routes() -> None:
     schema = json.loads(COMMITTED.read_text(encoding="utf-8"))
     operations = {(method, path) for path, item in schema["paths"].items() for method in item}
     assert operations == {
@@ -247,6 +247,12 @@ def test_the_operation_inventory_is_exactly_health_auth_m4_and_wallet_routes() -
         ("post", "/v1/spaces/{space_id}/wallets"),
         ("get", "/v1/spaces/{space_id}/wallets/{wallet_id}"),
         ("patch", "/v1/spaces/{space_id}/wallets/{wallet_id}"),
+        ("get", "/v1/spaces/{space_id}/categories"),
+        ("post", "/v1/spaces/{space_id}/categories"),
+        ("patch", "/v1/spaces/{space_id}/categories/{category_id}"),
+        ("post", "/v1/spaces/{space_id}/categories/{category_id}/archive"),
+        ("get", "/v1/spaces/{space_id}/transactions"),
+        ("post", "/v1/spaces/{space_id}/transactions"),
     }
 
 

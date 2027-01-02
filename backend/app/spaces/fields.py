@@ -15,13 +15,18 @@ _REFUSED_CATEGORIES: Final = frozenset({"Cc", "Cs", "Zl", "Zp"})
 _BIDI_CONTROLS: Final = frozenset("\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
 
 
-def _clean_name(value: str) -> str:
-    name = unicodedata.normalize("NFC", value).strip()
-    if not 1 <= len(name) <= MAX_NAME_LENGTH:
-        raise ValueError(f"must be 1 to {MAX_NAME_LENGTH} characters")
-    if any(unicodedata.category(c) in _REFUSED_CATEGORIES or c in _BIDI_CONTROLS for c in name):
+def clean_text(value: str, max_length: int) -> str:
+    """Trimmed and NFC-normalised text of 1 to ``max_length`` characters, on one line."""
+    cleaned = unicodedata.normalize("NFC", value).strip()
+    if not 1 <= len(cleaned) <= max_length:
+        raise ValueError(f"must be 1 to {max_length} characters")
+    if any(unicodedata.category(c) in _REFUSED_CATEGORIES or c in _BIDI_CONTROLS for c in cleaned):
         raise ValueError("contains characters that are not allowed")
-    return name
+    return cleaned
+
+
+def _clean_name(value: str) -> str:
+    return clean_text(value, MAX_NAME_LENGTH)
 
 
 def _known_currency(value: str) -> str:

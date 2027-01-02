@@ -2,8 +2,8 @@
 
 ``Person`` calls the API as one signed-in user (an Android bearer session, so several people
 share one client without sharing cookies). The runtime role cannot delete spaces, members,
-invitations, wallets, audit rows or used profiles, so the cleanup runs as ``pebble_owner`` and
-removes only what belongs to this test's accounts.
+invitations, wallets, categories, transactions, receipts, audit rows or used profiles, so the
+cleanup runs as ``pebble_owner`` and removes only what belongs to this test's accounts.
 """
 
 from __future__ import annotations
@@ -27,6 +27,9 @@ def delete_spaces_of(owner: Engine, profile_ids: list[uuid.UUID]) -> None:
     with owner.begin() as connection:
         for statement in (
             f"DELETE FROM app.audit_log WHERE space_id IN ({spaces})",  # noqa: S608
+            f"DELETE FROM app.transaction_receipts WHERE space_id IN ({spaces})",  # noqa: S608
+            f"DELETE FROM app.transactions WHERE space_id IN ({spaces})",  # noqa: S608
+            f"DELETE FROM app.categories WHERE space_id IN ({spaces})",  # noqa: S608
             f"DELETE FROM app.wallets WHERE space_id IN ({spaces})",  # noqa: S608
             f"DELETE FROM app.invitations WHERE space_id IN ({spaces})",  # noqa: S608
             f"DELETE FROM app.space_members WHERE space_id IN ({spaces})",  # noqa: S608
@@ -77,6 +80,69 @@ class Person:
     def wallet(self, space_id: str, name: str = "Everyday", amount: str = "0") -> dict[str, Any]:
         """A new wallet in an EUR space, as the API returns it."""
         response = self.post(f"/spaces/{space_id}/wallets", self.wallet_body(name, amount))
+        assert response.status_code == 201, response.text
+        created: dict[str, Any] = response.json()
+        return created
+
+    def categories(self, space_id: str) -> dict[str, list[dict[str, Any]]]:
+        """The category list as the API orders it: ``{"expense": [...], "income": [...]}``."""
+        response = self.get(f"/spaces/{space_id}/categories")
+        assert response.status_code == 200, response.text
+        listed: dict[str, list[dict[str, Any]]] = response.json()
+        return listed
+
+    def category(self, space_id: str, domain_key: str) -> str:
+        """The ID of one seeded category of the space."""
+        listed = self.categories(space_id)
+        for category in listed["expense"] + listed["income"]:
+            if category["domain_key"] == domain_key:
+                return str(category["id"])
+        raise AssertionError(f"no active category {domain_key}")
+
+    def transaction_body(
+        self,
+        wallet_id: str,
+        category_id: str,
+        amount: str = "10",
+        *,
+        kind: str = "expense",
+        on: str = "2026-12-15",
+        currency: str = "EUR",
+        note: str | None = None,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {
+            "client_request_id": str(uuid.uuid4()),
+            "type": kind,
+            "amount": amount,
+            "category_id": category_id,
+            "wallet_id": wallet_id,
+            "occurred_on": on,
+            "expected_primary_currency": currency,
+        }
+        if note is not None:
+            body["note"] = note
+        return body
+
+    def spend(
+        self, space_id: str, wallet_id: str, amount: str = "10", *, domain_key: str = "groceries",
+        on: str = "2026-12-15",
+    ) -> dict[str, Any]:  # fmt: skip
+        """A new expense, as the API returns its creation."""
+        body = self.transaction_body(wallet_id, self.category(space_id, domain_key), amount, on=on)
+        response = self.post(f"/spaces/{space_id}/transactions", body)
+        assert response.status_code == 201, response.text
+        created: dict[str, Any] = response.json()
+        return created
+
+    def earn(
+        self, space_id: str, wallet_id: str, amount: str = "10", *, domain_key: str = "salary",
+        on: str = "2026-12-15",
+    ) -> dict[str, Any]:  # fmt: skip
+        """A new income, as the API returns its creation."""
+        body = self.transaction_body(
+            wallet_id, self.category(space_id, domain_key), amount, kind="income", on=on
+        )
+        response = self.post(f"/spaces/{space_id}/transactions", body)
         assert response.status_code == 201, response.text
         created: dict[str, Any] = response.json()
         return created

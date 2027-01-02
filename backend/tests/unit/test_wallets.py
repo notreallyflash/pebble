@@ -201,6 +201,7 @@ class FakeSession:
         self.currency = currency
         self.wallet = wallet
         self.by_key = by_key
+        self.first_transaction: date | None = None
         self.updated_rows = 1
         self.statements: list[object] = []
         self.writes: list[tuple[str, dict[str, Any]]] = []
@@ -219,13 +220,24 @@ class FakeSession:
             return SimpleNamespace(one_or_none=lambda: self.by_key)
         if statement is wallets._GET:
             return SimpleNamespace(one_or_none=lambda: self.wallet)
+        if statement is wallets._LOCK_FOR_CHANGE:
+            assert values == {"wallet_id": self.wallet.id, "space_id": SPACE}
+            return SimpleNamespace()
+        if statement is wallets._FIRST_TRANSACTION:
+            return SimpleNamespace(scalar_one=lambda: self.first_transaction)
         names = {wallets._INSERT: "insert", wallets._UPDATE: "update", audit._INSERT: "audit"}
         self.writes.append((names[cast(Any, statement)], values))
         if statement is wallets._INSERT:
             self.wallet = _row(id=values["id"], opening_balance=values["opening_balance"])
         return SimpleNamespace(rowcount=self.updated_rows)
 
-    def create(self, expected: str | None = None, amount: str = "0") -> Any:
+    def create(
+        self,
+        expected: str | None = None,
+        amount: str = "0",
+        opening_date: date = date(2026, 12, 1),
+        latest: date = TODAY,
+    ) -> Any:
         """What the route does after validating the body."""
         session = cast(Session, self)
         space = access.require_member(session, CALLER, SPACE)
@@ -236,15 +248,22 @@ class FakeSession:
             key=uuid.uuid4(),
             name="Everyday",
             opening_balance=Decimal(amount),
-            opening_date=date(2026, 12, 1),
+            opening_date=opening_date,
             expected_currency=expected or self.currency or "EUR",
+            latest_date=latest,
         )
 
-    def change(self, changes: dict[str, Any], version: int = 1) -> Any:
+    def change(self, changes: dict[str, Any], version: int = 1, latest: date = TODAY) -> Any:
         session = cast(Session, self)
         space = access.require_member(session, CALLER, SPACE)
         return wallets.update_wallet(
-            session, CALLER, space, self.wallet.id, version=version, changes=changes
+            session,
+            CALLER,
+            space,
+            self.wallet.id,
+            version=version,
+            changes=changes,
+            latest_date=latest,
         )
 
 
@@ -461,3 +480,106 @@ def test_an_update_the_database_refuses_is_neither_reported_nor_audited() -> Non
     session.updated_rows = 0
     assert _refused(lambda: session.change({"name": "Cash"})) == (409, "stale-version")
     assert [name for name, _values in session.writes] == ["update"]
+
+
+# ------------------------------------------------------ opening dates (C9, C10, C32, C49, C55)
+
+OPENED = date(2026, 12, 1)
+
+
+def test_an_opening_date_after_the_servers_limit_is_refused_before_the_gate() -> None:
+    limit = date(2027, 1, 3)
+    session = FakeSession()
+    assert session.create(opening_date=limit, latest=limit).status_code == 201
+    late = FakeSession()
+    with pytest.raises(Problem) as caught:
+        late.create(opening_date=date(2027, 1, 4), latest=limit)
+    assert (caught.value.status, caught.value.slug) == (422, "future-date")
+    assert caught.value.body()["latest_accepted_date"] == "2027-01-03"
+    assert currency._GATE not in late.statements
+    assert late.writes == []
+
+    change = FakeSession(wallet=_row())
+    assert _refused(lambda: change.change({"opening_date": date(2027, 1, 4)}, latest=limit)) == (
+        422,
+        "future-date",
+    )
+    assert wallets._LOCK_FOR_CHANGE not in change.statements
+    assert change.writes == []
+
+
+def test_an_opening_change_locks_the_wallet_before_it_reads_what_it_checks() -> None:
+    session = FakeSession(wallet=_row())
+    session.first_transaction = date(2026, 12, 20)
+    session.change({"opening_date": date(2026, 12, 10)})
+    order = [
+        s
+        for s in session.statements
+        if s in (wallets._LOCK_FOR_CHANGE, wallets._FIRST_TRANSACTION, wallets._UPDATE)
+    ]
+    assert order == [wallets._LOCK_FOR_CHANGE, wallets._FIRST_TRANSACTION, wallets._UPDATE]
+    # The wallet is read again once the lock is held.
+    lock = session.statements.index(wallets._LOCK_FOR_CHANGE)
+    assert wallets._GET in session.statements[lock:]
+    # A rename takes no lock.
+    rename = FakeSession(wallet=_row())
+    rename.change({"name": "Cash"})
+    assert wallets._LOCK_FOR_CHANGE not in rename.statements
+
+
+def test_an_opening_date_moves_later_only_up_to_the_first_transaction() -> None:
+    first = date(2026, 12, 20)
+    for new, accepted in ((date(2026, 12, 19), True), (first, True), (date(2026, 12, 21), False)):
+        session = FakeSession(wallet=_row())
+        session.first_transaction = first
+        if accepted:
+            session.change({"opening_date": new})  # no balance needed for a later date (C49)
+            assert session.writes[0][1]["opening_date"] == new
+            continue
+        with pytest.raises(Problem) as caught:
+            session.change({"opening_date": new})
+        assert (caught.value.status, caught.value.slug) == (409, "opening-date-after-transaction")
+        assert caught.value.body()["earliest_transaction_date"] == "2026-12-20"
+        assert session.writes == []
+    # Without transactions any date up to the limit is accepted.
+    empty = FakeSession(wallet=_row())
+    empty.change({"opening_date": TODAY})
+    assert empty.writes[0][1]["opening_date"] == TODAY
+
+
+def test_an_earlier_opening_date_needs_its_balance_in_the_same_request() -> None:
+    earlier = date(2026, 11, 1)
+    alone = FakeSession(wallet=_row())
+    assert _refused(lambda: alone.change({"opening_date": earlier})) == (
+        422,
+        "opening-balance-required",
+    )
+    assert alone.writes == []
+
+    # The stored amount sent again is accepted: it may be the correct one (C10).
+    same = FakeSession(wallet=_row())
+    same.change({"opening_date": earlier, "opening_balance": Decimal("120.5")})
+    (_first, update), (_second, entry) = same.writes
+    assert (update["opening_date"], update["opening_balance"]) == (earlier, Decimal("120.5000"))
+    assert entry["changed_fields"] == ["opening_date"]
+    # The audit entry records the old and new date and balance.
+    assert (json.loads(entry["before"]), json.loads(entry["after"])) == (
+        {"opening_balance": "120.5", "opening_date": "2026-12-01"},
+        {"opening_balance": "120.5", "opening_date": "2026-11-01"},
+    )
+    assert wallets._FIRST_TRANSACTION not in same.statements  # earlier never strands one
+
+    other = FakeSession(wallet=_row())
+    other.change({"opening_date": earlier, "opening_balance": Decimal("80")})
+    assert other.writes[0][1]["opening_balance"] == Decimal("80")
+
+
+def test_a_member_cannot_move_an_opening_date_with_or_without_a_balance() -> None:
+    session = FakeSession("member", wallet=_row(created_by=CALLER))
+    for changes in (
+        {"opening_date": date(2026, 11, 1), "opening_balance": Decimal("120.5")},
+        {"opening_date": date(2026, 12, 5)},
+    ):
+        assert _refused(lambda changes=changes: session.change(changes)) == (403, "owner-required")
+    assert wallets._LOCK_FOR_CHANGE not in session.statements
+    assert session.writes == []

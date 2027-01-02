@@ -10,6 +10,10 @@
   Member edits the details of the wallets they created. Only the Owner changes the opening
   balance or its date. The database enforces the same rules again.
 * **Amounts** are ``Decimal`` (``NUMERIC(19,4)``) end to end; no float is ever involved.
+* **Opening date** (C9, C10, C32, C49, C55): never later than the server's date limit. The
+  Owner moves it earlier only together with an opening balance, and later only up to the
+  wallet's first transaction. The change locks the wallet row first, so a transaction
+  created at the same moment is either seen by the check or waits for the change.
 """
 
 from __future__ import annotations
@@ -25,6 +29,7 @@ from sqlalchemy.orm import Session
 
 from app.errors import Problem, validation_problem
 from app.finance.currency import require_expected_currency, space_archived
+from app.finance.dates import require_not_future
 from app.idempotency import CreateResult, insert_or_replay, request_hash
 from app.money import MoneyError, format_decimal, require_currency_precision
 from app.spaces import audit
@@ -49,6 +54,16 @@ _SPACE: Final = text(
     "SELECT s.primary_currency::text AS primary_currency,"
     " s.currency_locked_at IS NOT NULL AS currency_locked"
     " FROM app.spaces AS s WHERE s.id = :space_id"
+)
+
+# C55: the lock the update takes anyway, taken before the checks, with the caller's rights.
+_LOCK_FOR_CHANGE: Final = text(
+    "SELECT w.id FROM app.wallets AS w WHERE w.id = :wallet_id AND w.space_id = :space_id"
+    " FOR NO KEY UPDATE"
+)
+_FIRST_TRANSACTION: Final = text(
+    "SELECT pg_catalog.min(t.occurred_on) FROM app.transactions AS t"
+    " WHERE t.wallet_id = :wallet_id AND t.space_id = :space_id"
 )
 
 _INSERT: Final = text(
@@ -81,6 +96,25 @@ def _require_precision(amount: Decimal, currency: str) -> None:
         raise validation_problem(("body", "opening_balance"), str(error)) from None
 
 
+def opening_balance_required() -> Problem:
+    return Problem(
+        422,
+        "opening-balance-required",
+        "An earlier opening date needs its opening balance",
+        "Send the opening balance that was true on the new date, even if it is the same.",
+    )
+
+
+def opening_date_after_transaction(first: date) -> Problem:
+    return Problem(
+        409,
+        "opening-date-after-transaction",
+        "This wallet has a transaction before that date",
+        f"The opening date can be {first.isoformat()} at the latest.",
+        extensions={"earliest_transaction_date": first.isoformat()},
+    )
+
+
 def list_wallets(session: Session, space: SpaceAccess) -> tuple[Row[Any], Sequence[Row[Any]]]:
     """The space's currency state and its wallets. The caller passed ``require_member``."""
     values = {"space_id": space.space_id}
@@ -107,8 +141,10 @@ def create_wallet(
     opening_balance: Decimal,
     opening_date: date,
     expected_currency: str,
+    latest_date: date,
 ) -> CreateResult[Row[Any]]:
-    """The caller passed ``require_member``. Nothing is inserted before the currency gate."""
+    """The caller passed ``require_member``. Nothing is inserted before the currency gate.
+    ``latest_date`` is the server's date limit (``app.finance.dates``)."""
     payload_hash = request_hash(
         {
             "name": name,
@@ -121,6 +157,7 @@ def create_wallet(
     # Checked against the expected currency before the lock is taken; once the gate has
     # passed, that is the space's currency.
     _require_precision(opening_balance, expected_currency)
+    require_not_future(opening_date, latest_date)
     require_expected_currency(session, space, expected_currency)
 
     def find_existing() -> tuple[Row[Any], bytes] | None:
@@ -173,9 +210,11 @@ def update_wallet(
     *,
     version: int,
     changes: dict[str, Any],
+    latest_date: date,
 ) -> Row[Any]:
     """Apply the submitted fields. The caller passed ``require_member``. Values equal to the
-    stored ones are not changes: nothing is written."""
+    stored ones are not changes: nothing is written. Whether an earlier opening date came
+    with its balance is judged by the fields sent (C10)."""
     if space.archived:
         raise space_archived()
     row = get_wallet(session, space, wallet_id)
@@ -189,12 +228,30 @@ def update_wallet(
     changed = {key: value for key, value in changes.items() if getattr(row, key) != value}
     if not is_owner and OPENING_FIELDS.intersection(changed):
         raise Problem(403, "owner-required", "Only the Owner can change an opening balance")
+    if "opening_date" in changes:
+        require_not_future(changes["opening_date"], latest_date)
+    if OPENING_FIELDS.intersection(changed):
+        # Read again in a new statement once the lock is held: the stored values and the
+        # wallet's transactions are then those every later creation will be checked against.
+        session.execute(_LOCK_FOR_CHANGE, {"wallet_id": wallet_id, "space_id": space.space_id})
+        row = get_wallet(session, space, wallet_id)
+        changed = {key: value for key, value in changes.items() if getattr(row, key) != value}
     if "opening_balance" in changed:
         _require_precision(changed["opening_balance"], row.currency)
     if row.version != version:
         raise stale_version()
     if not changed:
         return row
+    if "opening_date" in changed:
+        if changed["opening_date"] < row.opening_date:
+            if "opening_balance" not in changes:
+                raise opening_balance_required()
+        else:
+            first: date | None = session.execute(
+                _FIRST_TRANSACTION, {"wallet_id": wallet_id, "space_id": space.space_id}
+            ).scalar_one()
+            if first is not None and first < changed["opening_date"]:
+                raise opening_date_after_transaction(first)
     updated = session.execute(
         _UPDATE,
         {
@@ -209,7 +266,11 @@ def update_wallet(
     ).rowcount  # type: ignore[attr-defined]
     if updated != 1:  # changed meanwhile, or row-level security no longer allows it
         raise stale_version()
-    recorded = sorted(OPENING_FIELDS.intersection(changed))
+    # An opening change records the date and the balance as sent, also an equal balance
+    # that confirms an earlier date (C10).
+    recorded = (
+        sorted(OPENING_FIELDS.intersection(changes)) if OPENING_FIELDS.intersection(changed) else []
+    )
     audit.record(
         session,
         space_id=space.space_id,
@@ -220,6 +281,6 @@ def update_wallet(
         changed_fields=sorted(changed),
         # Amounts and dates are recorded; a wallet name is free text and is not.
         before={name: _audit_value(getattr(row, name)) for name in recorded} or None,
-        after={name: _audit_value(changed[name]) for name in recorded} or None,
+        after={name: _audit_value(changes[name]) for name in recorded} or None,
     )
     return get_wallet(session, space, wallet_id)
