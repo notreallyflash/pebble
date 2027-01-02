@@ -1,6 +1,6 @@
 # Architecture transition — Neon, SQLAlchemy, Alembic and first-party authentication
 
-**Status:** Technology pivot **approved by the product owner on 2026-12-08**. **Revision 2 (2026-12-08):** corrected after an independent architecture review; records the product owner's T1 decisions (O13, O14, O18), the three-tier role model, schema separation, the RLS and function-security design, database timeouts, CI timing and Supabase retirement timing. **T1 accepted (2026-12-09):** merged into `main` through PR #9 (merge commit `95679b0`) after green GitHub CI runs 48144475803 (PR) and 48235793742 (`main`); see [T1 status](#t1-status-2026-12-08). **T2 accepted (2026-12-09):** merged into `main` through PR #10 (merge commit `f90c1d6`) after green GitHub CI runs 48261441703 (PR) and 48262952369 (`main`); decisions O10, O11 and the O21 waiver are recorded below; see [T2 status](#t2-status-2026-12-09). **T3 approved and in progress (2026-12-09):** the product owner decided O1–O9, O17 (events), O19, O20 and the T3 architecture decisions N1–N7 ([§10](#10-outstanding-technical-decisions)); batches B1 (`6091fe8`) and B2 (`bd2ff29`) are accepted and committed on `t3/auth-foundation` (draft PR #11), and B3 is implemented locally, uncommitted and awaiting review; its durable-intake revision `3d86e34029a5` was applied to the local database on 2026-12-10. On 2026-12-27 the whole of B3, email-only registration included, passed the full suite and the timing tests in private CI, on ephemeral databases; it has not been run in full locally ([T3 status](#t3-status-2026-12-09), [B3 verification state](#b3-verification-state-2026-12-10)). Also on 2026-12-27 the product owner approved the design for sign-in throttling and account recovery (H2); it is **not implemented**, and the finding it addresses (F2) stays open; failing tests that reproduce the findings exist only on a private branch ([§6.10](#610-sign-in-throttling-and-account-recovery-h2)). No Neon, Render, Vercel or email resource exists. Domain rules are unchanged.
+**Status:** Technology pivot **approved by the product owner on 2026-12-08**. **Revision 2 (2026-12-08):** corrected after an independent architecture review; records the product owner's T1 decisions (O13, O14, O18), the three-tier role model, schema separation, the RLS and function-security design, database timeouts, CI timing and Supabase retirement timing. **T1 accepted (2026-12-09):** merged into `main` through PR #9 (merge commit `5c72153`) after green GitHub CI runs 48144475803 (PR) and 48235793742 (`main`); see [T1 status](#t1-status-2026-12-08). **T2 accepted (2026-12-09):** merged into `main` through PR #10 (merge commit `8f40865`) after green GitHub CI runs 48261441703 (PR) and 48262952369 (`main`); decisions O10, O11 and the O21 waiver are recorded below; see [T2 status](#t2-status-2026-12-09). **T3 approved and in progress (2026-12-09):** the product owner decided O1–O9, O17 (events), O19, O20 and the T3 architecture decisions N1–N7 ([§10](#10-outstanding-technical-decisions)); batches B1 (`dbc3bcd`) and B2 (`d33e98c`) are accepted and committed on `t3/auth-foundation` (draft PR #11), and B3 is implemented locally, uncommitted and awaiting review; its durable-intake revision `3d86e34029a5` was applied to the local database on 2026-12-10. On 2026-12-27 the whole of B3, email-only registration included, passed the full suite and the timing tests in private CI, on ephemeral databases; it has not been run in full locally ([T3 status](#t3-status-2026-12-09), [B3 verification state](#b3-verification-state-2026-12-10)). Also on 2026-12-27 the product owner approved the design for sign-in throttling and account recovery (H2); it is **not implemented**, and the finding it addresses (F2) stays open; failing tests that reproduce the findings exist only on a private branch ([§6.10](#610-sign-in-throttling-and-account-recovery-h2)). No Neon, Render, Vercel or email resource exists. Domain rules are unchanged.
 
 Related documents: [system architecture](system-architecture.md), [technical decisions](technical-decisions.md) (D1–D15), [database design](database-design.md), [changelog](../planning/changelog.md#2026-12-08--architecture-pivot-approved).
 
@@ -83,8 +83,8 @@ These decisions are **superseded as of 2026-12-08**. Their original records stay
 | *(T0 revision 1)* Runtime role created "by the owner role" | This document, revision 1 | **Corrected**: roles are created by the platform administrator ([§5.1](#51-three-tier-role-model)) |
 
 **Historical stages:**
-- **A1** (`698c7ac`, committed): repository hygiene. Still valid; obsolete Supabase and Next.js `.gitignore` entries are removed in T4.
-- **A2** (`623cba5`, committed): local Supabase stack and baseline migration. Superseded as an implementation; its **security intent** (restricted runtime role, unexposed application schema, no default grants) carries into the Alembic baseline. Its useful pgTAP checks are ported to pytest in T1.
+- **A1** (`b89bf1b`, committed): repository hygiene. Still valid; obsolete Supabase and Next.js `.gitignore` entries are removed in T4.
+- **A2** (`01f9d06`, committed): local Supabase stack and baseline migration. Superseded as an implementation; its **security intent** (restricted runtime role, unexposed application schema, no default grants) carries into the Alembic baseline. Its useful pgTAP checks are ported to pytest in T1.
 - **A3** (never committed): FastAPI skeleton built on Supabase JWTs. Archived outside the repository ([§9](#9-a3-archive-and-reuse-assessment)); the A3 files were removed from the working tree before T1 (§13).
 
 ## 3. Unchanged domain and product rules
@@ -798,7 +798,7 @@ flowchart LR
 
 ## 9. A3 archive and reuse assessment
 
-**Archive:** stored outside the repository in a local archive, as the folder `A3-supabase-backend-20261208` and `A3-supabase-backend-20261208.zip`: binary-capable patches, byte-identical copies, `MANIFEST.md` and `SHA256SUMS`. Verified on creation (applies cleanly to `623cba5`, reproduces every file) and re-verified read-only on 2026-12-08 before revision 2 (all 37 checksums match; ZIP CRC and contents match; working-tree A3 files identical to the archive). `backend/.env.local`, caches and virtual environments are excluded. The A3 files were removed from the working tree before T1, after this verification (§13).
+**Archive:** stored outside the repository in a local archive, as the folder `A3-supabase-backend-20261208` and `A3-supabase-backend-20261208.zip`: binary-capable patches, byte-identical copies, `MANIFEST.md` and `SHA256SUMS`. Verified on creation (applies cleanly to `01f9d06`, reproduces every file) and re-verified read-only on 2026-12-08 before revision 2 (all 37 checksums match; ZIP CRC and contents match; working-tree A3 files identical to the archive). `backend/.env.local`, caches and virtual environments are excluded. The A3 files were removed from the working tree before T1, after this verification (§13).
 
 | A3 module | Assessment | Notes |
 |---|---|---|
@@ -927,7 +927,7 @@ Each phase needs explicit approval to start. The M4 identity and space foundatio
 
 ### T1 status (2026-12-08)
 
-**Accepted 2026-12-09.** Merged into `main` through PR #9 with merge commit `95679b0` after green GitHub CI runs 48144475803 (PR) and 48235793742 (`main`). The record below is kept as written during implementation.
+**Accepted 2026-12-09.** Merged into `main` through PR #9 with merge commit `5c72153` after green GitHub CI runs 48144475803 (PR) and 48235793742 (`main`). The record below is kept as written during implementation.
 
 | Exit criterion | Result |
 |---|---|
@@ -959,9 +959,9 @@ T1 is complete only after review **and** a green CI run on GitHub. RLS *policy* 
 
 ### T2 status (2026-12-09)
 
-**Accepted 2026-12-09.** Merged into `main` through PR #10 with merge commit `f90c1d6` after green GitHub CI runs 48261441703 (PR) and 48262952369 (`main`). The record below is kept as written during implementation.
+**Accepted 2026-12-09.** Merged into `main` through PR #10 with merge commit `8f40865` after green GitHub CI runs 48261441703 (PR) and 48262952369 (`main`). The record below is kept as written during implementation.
 
-Implemented on branch `t2/backend-foundation` from `main` at `95679b0`. **Uncommitted; awaiting product-owner review, then a GitHub CI run.** T2 is not complete until that review and a green CI run. Checked locally on Windows 11 with Docker Desktop against the persistent `pebble-local` stack, using read-only and rolled-back statements only. No Alembic revision and no table was added.
+Implemented on branch `t2/backend-foundation` from `main` at `5c72153`. **Uncommitted; awaiting product-owner review, then a GitHub CI run.** T2 is not complete until that review and a green CI run. Checked locally on Windows 11 with Docker Desktop against the persistent `pebble-local` stack, using read-only and rolled-back statements only. No Alembic revision and no table was added.
 
 | Workstream | Delivered |
 |---|---|
@@ -976,9 +976,9 @@ Implemented on branch `t2/backend-foundation` from `main` at `95679b0`. **Uncomm
 
 ### T3 status (2026-12-09)
 
-**Approved 2026-12-09; in progress on `t3/auth-foundation` from `main` at `f90c1d6`.** Decisions are in [§10](#10-outstanding-technical-decisions). T3 is delivered in four reviewed batches: **B1** schema, primitives and configuration; **B2** sessions, identity and transport; **B3** registration, verification, reset and outbox; **B4** security acceptance and closure.
+**Approved 2026-12-09; in progress on `t3/auth-foundation` from `main` at `8f40865`.** Decisions are in [§10](#10-outstanding-technical-decisions). T3 is delivered in four reviewed batches: **B1** schema, primitives and configuration; **B2** sessions, identity and transport; **B3** registration, verification, reset and outbox; **B4** security acceptance and closure.
 
-**B1 (accepted 2026-12-09; commit `6091fe8`, draft PR #11, CI run 48280171689 green):**
+**B1 (accepted 2026-12-09; commit `dbc3bcd`, draft PR #11, CI run 48280171689 green):**
 
 | Area | Delivered |
 |---|---|
@@ -990,7 +990,7 @@ Implemented on branch `t2/backend-foundation` from `main` at `95679b0`. **Uncomm
 
 **Carried into B2 and B3 (from the B1 review):** email lookups must compare `email = CAST(:email AS public.citext)`, because `citext` compared with a `text` or `varchar` parameter is case-sensitive (verified), with a mixed-case lookup test; the sliding idle refresh must set `idle_expires_at = LEAST(now() + idle, absolute_expires_at)` (a `CHECK` enforces it); token issuance should take the account row lock first, so that concurrent issuance is serialised rather than surfacing the `account_tokens_live_key` violation; the outbox must pair `verify_email` with `email_verification` tokens and `reset_password` with `password_reset` tokens (asserted in code and tests); sign-in must bound the submitted password length before verification.
 
-**B2 (accepted 2026-12-09; commit `bd2ff29`, draft PR #11, CI run 48291330738 green):**
+**B2 (accepted 2026-12-09; commit `d33e98c`, draft PR #11, CI run 48291330738 green):**
 
 | Area | Delivered |
 |---|---|
@@ -1037,7 +1037,7 @@ Origin checks, and CSRF tokens do not apply because there is no session.
 
 **Updated 2026-12-27:** the generic refusal of unverified sign-ins (2026-12-11) and email-only registration (2026-12-27) came after the local results recorded here. The code and tests with both changes then passed CI in a private copy of the repository (the same `ci.yml`, on ephemeral databases that are discarded; run 52126299588). Revision `7c1f0b9a52de` has not been applied to `pebble-local` or any other persistent database.
 
-**Updated 2026-12-30:** B3 is committed (`0f7863a`) and reviewed; see the [local sign-off](#t3-local-sign-off-2026-12-30). The rest of this section is the record as it stood before that.
+**Updated 2026-12-30:** B3 is committed (`0db15f1`) and reviewed; see the [local sign-off](#t3-local-sign-off-2026-12-30). The rest of this section is the record as it stood before that.
 
 No hosted database exists. **T3 is not ready for deployment:** a finding on the sign-in rate limits (F2) is open, and B4 has not started. The design that addresses F2 is approved but not implemented; its regression tests are deliberately red on a private branch ([§6.10](#stage-1-record-2026-12-27)).
 
@@ -1069,7 +1069,7 @@ A–E were not rerun after step 3, and no group has been rerun since step 4. The
 
 The product owner asked for a bounded sign-off, without extending T3 into H2. It replaces the remaining B4 work.
 
-- **Candidate:** `a0c2c93`, three commits on top of `bd2ff29`, the head of draft PR #11 (B1 and B2). PR #11's branch is an ancestor, so it can later be fast-forwarded.
+- **Candidate:** `6994fbc`, three commits on top of `d33e98c`, the head of draft PR #11 (B1 and B2). PR #11's branch is an ancestor, so it can later be fast-forwarded.
 - **Review:** B3 and its integration with B1 and B2 were read in full: lock order, checks repeated after the account lock, single-use tokens, credential versions, session revocation, stored requests and the outbox. No new serious defect was found. This was one review, not an external audit.
 - **Checked on this commit:** 705 unit tests passed and 1 was skipped (Linux only); Ruff, strict mypy and the OpenAPI check pass.
 - **Not checked on this commit:** the database and integration suites, because the local Docker stack was not running. The evidence for them is the private CI run of 2026-12-27 (471 tests). **They must pass in CI before T3 is merged.**
