@@ -280,6 +280,33 @@ class EntryViewModelTest {
     }
 
     @Test
+    fun `an ended session keeps the entry and its key for when the user is back`() {
+        val form = filled()
+        backend.transactionAnswers = listOf(
+            { _ -> Outcome.Refused(ApiProblem(ApiProblem.Kind.SIGNED_OUT, status = 401)) },
+        )
+
+        form.save()
+
+        assertEquals("Sign in again to save this entry.", form.state.value.failure)
+        assertFalse(form.state.value.saved)
+        val kept = device.draft(SPACE)
+        assertEquals(backend.transactionRequests.single().clientRequestId.toString(), kept?.requestId)
+        assertEquals("42.80", kept?.amount)
+
+        // Signed in again: the form comes back as it was, and saving it is the same request.
+        backend.transactionAnswers = listOf({ request -> Outcome.Done(created(request, "3677.70")) })
+        val back = form()
+        assertTrue(back.state.value.restored)
+        back.save()
+        assertEquals(
+            backend.transactionRequests.first().clientRequestId,
+            backend.transactionRequests.last().clientRequestId,
+        )
+        assertNull(device.draft(SPACE))
+    }
+
+    @Test
     fun `a key already used for another entry is reported and not silently reused`() {
         val form = filled()
         backend.transactionAnswers = listOf(

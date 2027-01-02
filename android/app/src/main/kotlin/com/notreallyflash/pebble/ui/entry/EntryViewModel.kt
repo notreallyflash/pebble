@@ -187,6 +187,12 @@ class EntryViewModel(
             }
             return
         }
+        if (problem.kind == ApiProblem.Kind.SIGNED_OUT) {
+            // Nothing was written, and the app is about to ask the user to sign in. The entry
+            // stays on the device and comes back, under the same key, when they return.
+            current.update { it.copy(saving = false, failure = "Sign in again to save this entry.") }
+            return
+        }
         // The server answered and wrote nothing: the entry no longer needs to survive a restart.
         withContext(io) { device.clearDraft(spaceId) }
         val detail = problem.message("This entry was not saved.")

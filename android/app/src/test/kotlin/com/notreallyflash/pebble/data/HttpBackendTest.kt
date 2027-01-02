@@ -212,4 +212,20 @@ class HttpBackendTest {
         assertEquals(ApiProblem.Kind.SERVER, failed.kind)
         assertTrue(lost.outcomeUnknown && failed.outcomeUnknown)
     }
+
+    @Test
+    fun `an answer the API never gives is a failed server, not a crash and not a success`() = runBlocking {
+        tokens.token = "opaque-token"
+        // A captive portal or a proxy answering in the server's place.
+        server.enqueue(MockResponse().setResponseCode(304))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("<html>Sign in to the Wi-Fi</html>"))
+        server.enqueue(json("""{"wallets": "none"}"""))
+
+        repeat(3) {
+            val problem = (backend.wallets(space) as Outcome.Refused).problem
+            assertEquals(ApiProblem.Kind.SERVER, problem.kind)
+            assertTrue(problem.outcomeUnknown)
+        }
+        assertEquals("the session is not ended by an answer that is not the server's", "opaque-token", tokens.token)
+    }
 }

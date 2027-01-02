@@ -44,7 +44,9 @@ class SessionViewModel(
 
     init {
         viewModelScope.launch {
-            container.sessionEnded.collect { leave() }
+            // The server ended the session. What the device remembers stays: an entry whose
+            // outcome is unknown must still be sent under its key once the user is back.
+            container.sessionEnded.collect { leave(forget = false) }
         }
         refresh()
     }
@@ -66,12 +68,12 @@ class SessionViewModel(
     fun signOut() {
         viewModelScope.launch {
             container.backend.signOut()
-            leave()
+            leave(forget = true)
         }
     }
 
-    private fun leave() {
-        container.device.clear()
+    private suspend fun leave(forget: Boolean) {
+        if (forget) withContext(io) { container.device.clear() }
         container.flash.value = null
         current.value = SessionState.SignedOut
     }
@@ -83,6 +85,9 @@ class SessionViewModel(
         }
         val personal = spaces.firstOrNull { it.type == SpaceView.Type.PERSONAL && !it.archived }
             ?: return SessionState.NeedsSpace
+        // A personal space has one member for ever, so its ID is the account's alone: what
+        // the device remembers is this account's from here on, and no one else's before.
+        withContext(io) { container.device.claim(personal.id) }
         // The name only greets the user; the app works without it.
         val name = (container.backend.profile() as? Outcome.Done)?.value?.displayName
         return SessionState.Ready(personal, name?.takeIf { it.isNotBlank() })

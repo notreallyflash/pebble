@@ -74,6 +74,17 @@ android {
     testOptions {
         unitTests.isReturnDefaultValues = true
     }
+
+    lint {
+        // An error fails the build. Everything found is printed, so a CI log shows it
+        // without an artifact. The generated API client is not this project's to fix.
+        abortOnError = true
+        checkGeneratedSources = false
+        textReport = true
+        htmlReport = false
+        xmlReport = false
+        sarifReport = false
+    }
 }
 
 kotlin {

@@ -23,6 +23,7 @@ import com.notreallyflash.pebble.api.models.WalletRequest
 import com.notreallyflash.pebble.api.models.WalletView
 import java.io.IOException
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.serialization.SerializationException
@@ -136,6 +137,8 @@ class HttpBackend(
     private suspend fun <T> attempt(call: suspend () -> T): Outcome<T> =
         try {
             Outcome.Done(call())
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (refusal: ClientException) {
             val body = (refusal.response as? ClientError<*>)?.body as? String
             Outcome.Refused(ApiProblem.fromResponse(refusal.statusCode, body))
@@ -146,6 +149,15 @@ class HttpBackend(
             Outcome.Refused(ApiProblem.network())
         } catch (_: SerializationException) {
             // An answer the app cannot read: treat it as a failed server, never as success.
+            Outcome.Refused(ApiProblem(ApiProblem.Kind.SERVER))
+        } catch (_: UnsupportedOperationException) {
+            // A redirect or an informational answer, which this API never sends: something
+            // between the app and the server answered instead.
+            Outcome.Refused(ApiProblem(ApiProblem.Kind.SERVER))
+        } catch (_: IllegalStateException) {
+            // The generated client could not make sense of the exchange. Cancellation is not
+            // caught here: it is not an IllegalStateException the client throws, and
+            // CancellationException is rethrown below.
             Outcome.Refused(ApiProblem(ApiProblem.Kind.SERVER))
         }
 }

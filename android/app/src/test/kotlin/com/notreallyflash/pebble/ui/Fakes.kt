@@ -13,6 +13,7 @@ import com.notreallyflash.pebble.api.models.WalletRequest
 import com.notreallyflash.pebble.api.models.WalletView
 import com.notreallyflash.pebble.data.ApiProblem
 import com.notreallyflash.pebble.data.Backend
+import com.notreallyflash.pebble.data.EntryDraft
 import com.notreallyflash.pebble.data.Outcome
 import java.math.BigDecimal
 import java.time.LocalDate
@@ -80,6 +81,28 @@ fun created(request: TransactionRequest, balance: String, belowZero: Boolean = f
     warnings = if (belowZero) listOf(TransactionCreated.Warnings.NEGATIVE_BALANCE) else emptyList(),
 )
 
+fun personalSpace(id: UUID = SPACE) = SpaceView(
+    archived = false,
+    createdAt = MOMENT,
+    currencyLocked = true,
+    id = id,
+    name = "Personal",
+    primaryCurrency = "EUR",
+    role = SpaceView.Role.OWNER,
+    type = SpaceView.Type.PERSONAL,
+    version = 1,
+)
+
+fun draft(key: UUID, amount: String = "42.80") = EntryDraft(
+    requestId = key.toString(),
+    income = false,
+    amount = amount,
+    categoryId = null,
+    walletId = null,
+    date = TODAY.toString(),
+    note = "",
+)
+
 fun refusal(slug: String, status: Int = 409, detail: String? = null) =
     Outcome.Refused(ApiProblem(ApiProblem.Kind.REFUSED, status = status, slug = slug, detail = detail))
 
@@ -97,11 +120,16 @@ class FakeBackend : Backend {
 
     override suspend fun signIn(email: String, password: String): Outcome<Unit> = Outcome.Done(Unit)
 
-    override suspend fun signOut() = Unit
+    var signOuts = 0
+    var spacesAnswer: Outcome<List<SpaceView>> = Outcome.Done(emptyList())
+
+    override suspend fun signOut() {
+        signOuts += 1
+    }
 
     override suspend fun profile(): Outcome<ProfileView> = Outcome.Refused(ApiProblem.network())
 
-    override suspend fun spaces(): Outcome<List<SpaceView>> = Outcome.Done(emptyList())
+    override suspend fun spaces(): Outcome<List<SpaceView>> = spacesAnswer
 
     override suspend fun openPersonalSpace(currency: String): Outcome<SpaceView> = Outcome.Refused(ApiProblem.network())
 

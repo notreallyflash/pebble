@@ -6,6 +6,7 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import java.security.GeneralSecurityException
 import java.security.KeyStore
+import java.security.ProviderException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -24,7 +25,9 @@ class MemoryTokenStore(@Volatile override var token: String? = null) : TokenStor
  * Only the ciphertext is written to the app's private preferences, and the app is excluded
  * from backup and device transfer (AndroidManifest.xml), so the token stays on this device.
  * If the key is lost (for example after a restore), the stored value is unreadable and the
- * user simply signs in again.
+ * user simply signs in again. If the Keystore fails while a token is being stored, the token
+ * is kept in memory only: the session works until the app is closed, and nothing is written
+ * unencrypted.
  */
 class KeystoreTokenStore(context: Context) : TokenStore {
     private val preferences =
@@ -56,6 +59,8 @@ class KeystoreTokenStore(context: Context) : TokenStore {
             String(cipher.doFinal(ciphertext), Charsets.UTF_8)
         } catch (_: GeneralSecurityException) {
             forget()
+        } catch (_: ProviderException) {
+            forget()
         } catch (_: IllegalArgumentException) {
             forget()
         } catch (_: IndexOutOfBoundsException) {
@@ -68,11 +73,17 @@ class KeystoreTokenStore(context: Context) : TokenStore {
             forget()
             return
         }
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, key())
-        val ciphertext = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
-        val stored = encode(cipher.iv) + ":" + encode(ciphertext)
-        preferences.edit().putString(KEY, stored).apply()
+        try {
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.ENCRYPT_MODE, key())
+            val ciphertext = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
+            val stored = encode(cipher.iv) + ":" + encode(ciphertext)
+            preferences.edit().putString(KEY, stored).apply()
+        } catch (_: GeneralSecurityException) {
+            forget()
+        } catch (_: ProviderException) {
+            forget()
+        }
     }
 
     private fun forget(): String? {
