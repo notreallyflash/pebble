@@ -1,6 +1,6 @@
 # Pebble Android (android/).
 #
-# Build job: builds the debug app and runs its unit tests. The API client is generated from
+# Build job: builds the debug app, runs its unit tests and Android Lint (errors fail it). The API client is generated from
 # backend/openapi.json during the build, so a change to the API that the app does not follow
 # fails here.
 #
@@ -48,7 +48,7 @@ concurrency:
 
 jobs:
   build:
-    name: Build and unit tests
+    name: Build, unit tests and Lint
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -60,9 +60,9 @@ jobs:
       - name: The Gradle wrapper is the published 8.13 wrapper
         run: echo "81a82aaea5abcc8ff68b3dfcb58b3c3c429378efd98e7433460610fecd7ae45f  android/gradle/wrapper/gradle-wrapper.jar" | sha256sum --check --strict
 
-      - name: Build the debug app and run the unit tests
+      - name: Build the debug app, run the unit tests and Android Lint
         working-directory: android
-        run: JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew --no-daemon --stacktrace assembleDebug testDebugUnitTest
+        run: JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew --no-daemon --stacktrace assembleDebug testDebugUnitTest lintDebug
 
   journey:
     name: Journey against the real backend
@@ -102,7 +102,7 @@ jobs:
 
       - name: Start the backend with one known account
         run: |
-          nohup uv run --locked --project backend python infra/local/journey_server.py > "$RUNNER_TEMP/backend.log" 2>&1 &
+          nohup uv run --locked --project backend python infra/local/journey_server.py --disposable-database > "$RUNNER_TEMP/backend.log" 2>&1 &
           for attempt in $(seq 1 90); do
             if curl --silent --fail http://127.0.0.1:8000/health > /dev/null; then
               echo "The backend answered after $attempt s."
