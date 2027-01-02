@@ -38,7 +38,7 @@ from fastapi import FastAPI
 from fastapi.openapi.utils import get_openapi
 from starlette.concurrency import run_in_threadpool
 
-from app.api import auth, health, invitations, me, spaces
+from app.api import auth, health, invitations, me, spaces, wallets
 from app.auth.cors import ExactOriginCORSMiddleware
 from app.auth.runtime import AuthRuntime
 from app.auth.transport import CSRF_HEADER, SESSION_COOKIE
@@ -180,6 +180,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(me.router)
     app.include_router(spaces.router)
     app.include_router(invitations.router)
+    app.include_router(wallets.router)
 
     def openapi() -> dict[str, Any]:
         if app.openapi_schema is None:

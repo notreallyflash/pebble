@@ -253,7 +253,8 @@ def test_the_currency_is_fixed_from_the_first_financial_record(people: People) -
     for change in ({"primary_currency": "EUR"}, {"primary_currency": "EUR", "name": "New"}):
         refused = alice.call("PATCH", path, {"version": 2, **change})
         assert_problem(refused, 409, "currency-locked")
-    assert alice.get(path).json() == allowed.json()  # the name was not changed either
+    # The name was not changed either; the space now reports its currency as locked.
+    assert alice.get(path).json() == {**allowed.json(), "currency_locked": True}
     renamed = alice.call("PATCH", path, {"version": 2, "name": "New", "primary_currency": "SEK"})
     assert (renamed.status_code, renamed.json()["name"]) == (200, "New")
 

@@ -30,7 +30,8 @@ PERSONAL_SPACE_NAME: Final = "Personal"
 _VISIBLE: Final = """
     SELECT s.id, s.type, s.name, s.primary_currency, m.role,
            s.archived_at IS NOT NULL AS archived, s.version, s.created_at,
-           s.client_request_hash, s.currency_locked_at
+           s.client_request_hash, s.currency_locked_at,
+           s.currency_locked_at IS NOT NULL AS currency_locked
     FROM app.spaces AS s JOIN app.space_members AS m ON m.space_id = s.id
     WHERE m.profile_id = :caller AND m.status = 'active'
 """

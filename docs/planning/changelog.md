@@ -185,8 +185,8 @@ Still open: whether ownership transfer and member removal are allowed in an arch
 **Authentication direction approved:** Argon2id; opaque random session tokens with only SHA-256 hashes stored; backend-managed creation, expiry and revocation; verified email before normal sign-in; single-use hashed verification and reset tokens; generic responses; database-backed rate limiting; `HttpOnly` cookies with CSRF protection on Web; Keystore-protected bearer tokens on Android; password reset revokes all sessions. No custom JWTs. **Not decided:** session lifetimes, password policy, breached-password checking, Argon2id parameters, email provider, token lifetimes, rate-limit thresholds, CSRF mechanism, cookie and domain topology, hosting regions and tiers ([open decisions](../architecture/architecture-transition-2026-12-08.md#10-outstanding-technical-decisions)).
 
 **Stage records:**
-- **A1** (`698c7ac`) and **A2** (`623cba5`) stay committed as history. A2's local Supabase implementation is retired; its security intent carries into the Alembic baseline.
-- **A3** (Supabase-based FastAPI skeleton) was never committed. It was archived outside the repository with patches, copies, a manifest and checksums, and the archive was verified by applying it to a clean checkout of `623cba5`. The A3 files remain uncommitted in the working tree. Reusable modules (money, errors, idempotency, parts of configuration) are assessed in the [transition record](../architecture/architecture-transition-2026-12-08.md#9-a3-archive-and-reuse-assessment).
+- **A1** (`b89bf1b`) and **A2** (`01f9d06`) stay committed as history. A2's local Supabase implementation is retired; its security intent carries into the Alembic baseline.
+- **A3** (Supabase-based FastAPI skeleton) was never committed. It was archived outside the repository with patches, copies, a manifest and checksums, and the archive was verified by applying it to a clean checkout of `01f9d06`. The A3 files remain uncommitted in the working tree. Reusable modules (money, errors, idempotency, parts of configuration) are assessed in the [transition record](../architecture/architecture-transition-2026-12-08.md#9-a3-archive-and-reuse-assessment).
 
 **Documents updated:** architecture transition record (new), system architecture, technical decisions (stack, D12 note, implementation sequence), database design (platform, profile creation, identity and authentication tables, account deletion), milestones (M4), roadmap (phase 4a), README, CONTRIBUTING, `tests/README.md`, `web/README.md`, `android/README.md`, `supabase/README.md` (marked retired). `backend/README.md` was not changed because it holds uncommitted A3 work.
 
@@ -254,7 +254,7 @@ Transition phase T1 was implemented on `m4/preparation`. Awaiting a green GitHub
 
 ## 2026-12-09 — T1 accepted; T2 backend foundation implemented locally
 
-**T1 accepted.** PR #9 was merged into `main` with merge commit `95679b0` after green GitHub CI runs 48144475803 (PR) and 48235793742 (`main`).
+**T1 accepted.** PR #9 was merged into `main` with merge commit `5c72153` after green GitHub CI runs 48144475803 (PR) and 48235793742 (`main`).
 
 **T2 decisions (product owner, 2026-12-09):** synchronous SQLAlchemy 2.x on psycopg 3 (O10); a runtime pool configurable per deployment, local default 2, `max_overflow=0`, 5-second checkout timeout, pre-ping (O11); O21 (Neon verification) waived for T2 and mandatory before any hosted runtime or T6; dependencies limited to FastAPI, pydantic-settings and uvicorn, plus httpx for tests; the application never holds the migration owner's URL; the A3 money helper re-applied; `GET /health` is liveness only; a deterministic, committed `backend/openapi.json` with a CI drift check.
 
@@ -277,7 +277,7 @@ Transition phase T1 was implemented on `m4/preparation`. Awaiting a green GitHub
 
 ## 2026-12-09 — T2 accepted; T3 authentication approved; B1 accepted; B2 implemented locally
 
-**T2 accepted.** PR #10 was merged into `main` with merge commit `f90c1d6` after green GitHub CI runs 48261441703 (PR) and 48262952369 (`main`).
+**T2 accepted.** PR #10 was merged into `main` with merge commit `8f40865` after green GitHub CI runs 48261441703 (PR) and 48262952369 (`main`).
 
 **T3 decisions (product owner, 2026-12-09):** O1–O9, O17 (events), O19, O20, the architecture decisions N1–N7 and security corrections A–E, recorded in the [transition record, §10](../architecture/architecture-transition-2026-12-08.md#10-outstanding-technical-decisions). A branch ruleset for `main` requiring both CI jobs was accepted as a recommendation and will be applied only after separate approval.
 
@@ -287,9 +287,9 @@ Transition phase T1 was implemented on `m4/preparation`. Awaiting a green GitHub
 - Dependencies: `argon2-cffi`, `email-validator` and `httpx` (now runtime).
 - Documentation: the T2 status was corrected everywhere it still said "awaiting review".
 - B1 review correction: email addresses are no longer trimmed; surrounding whitespace and control or format characters are refused, NFC is the only transformation, and case, dots and plus-tags are kept as submitted.
-- B1 accepted: committed as `6091fe8` on `t3/auth-foundation`; draft PR #11 (stays draft until B4); GitHub CI run 48280171689 green.
+- B1 accepted: committed as `dbc3bcd` on `t3/auth-foundation`; draft PR #11 (stays draft until B4); GitHub CI run 48280171689 green.
 - B2 (sessions, identity and transport), reviewed and committed on `t3/auth-foundation` (draft PR #11): Web and Android sign-in routes, current session (`GET /v1/auth/session`), sign-out (`DELETE /v1/auth/session`) and revoking other sessions (`POST /v1/auth/sessions/revoke-others`), the approved preflight paths, restored in the B2 review without aliases; cookie and bearer separation; Origin, Sec-Fetch-Site and CSRF checks; exact-origin CORS (`PEBBLE_WEB_ORIGINS`); in-transaction session lookup and identity binding replacing the T2 placeholder; sliding idle expiry and the 10-session cap; the three-transaction sign-in with the final re-check under the account lock. A concurrency test found and the fix removed a snapshot defect in that re-check (see the transition record). The documented local server command now disables proxy headers. An independent review found no blocker; its four findings (refresh lock order, cap overwriting a concurrent sign-out, IPv6 rate-limit subjects per /64, the orphaned previous Web session) are fixed with tests shown to fail without the fixes.
-- B2 accepted: committed as `bd2ff29`; GitHub CI run 48291330738 green.
+- B2 accepted: committed as `d33e98c`; GitHub CI run 48291330738 green.
 - B3 (registration, verification, password lifecycle and email outbox), implemented on `t3/auth-foundation`, awaiting review; its durable-intake revision is not yet applied, so the database tests that depend on it have not run: see [T3 status](../architecture/architecture-transition-2026-12-08.md#t3-status-2026-12-09).
   - Routes `POST /v1/auth/registrations`, `/email-verifications`, `/email-verifications/resend`, `/password-resets`, `/password-resets/complete` and `PUT /v1/auth/password`; public routes refuse any `Authorization` header.
   - Single-use email tokens with superseding; reset completion and password change under the account lock, with no connection held during hashing.
@@ -301,7 +301,7 @@ Transition phase T1 was implemented on `m4/preparation`. Awaiting a green GitHub
 
 ## 2026-12-10 — T3 B3: migration applied locally, local acceptance run, documentation reconciled
 
-B3 remains uncommitted on `t3/auth-foundation` and awaits review; draft PR #11 still ends at B2 (`bd2ff29`). Full record: [B3 verification state](../architecture/architecture-transition-2026-12-08.md#b3-verification-state-2026-12-10).
+B3 remains uncommitted on `t3/auth-foundation` and awaits review; draft PR #11 still ends at B2 (`d33e98c`). Full record: [B3 verification state](../architecture/architecture-transition-2026-12-08.md#b3-verification-state-2026-12-10).
 
 - **Migration:** revision `3d86e34029a5` (parent `9dc99c11277d`) applied to `pebble-local` with `npm run db:migrate`. Not yet run in CI; no hosted database exists.
 - **Acceptance groups:** A–E passed (254 tests). F then failed one of its 16 tests, because the Mailpit test needs the background worker that the shared test settings turn off. After that test was corrected, F–H passed (36). The total, 290, is not one run: A–E were not rerun after the correction, and no group has been rerun since the latest change to the integration suite's redaction hooks ([sequence](../architecture/architecture-transition-2026-12-08.md#b3-acceptance-sequence)).
@@ -366,7 +366,7 @@ Stage 1 of H2 is done, and the product owner settled the gaps found while review
 
 ## 2026-12-30 — T3 signed off locally; M4 foundation is next
 
-- **T3:** signed off locally at `a0c2c93` after a bounded review. Not pushed or merged. The database and integration suites still have to pass in CI on the merged candidate ([sign-off](../architecture/architecture-transition-2026-12-08.md#t3-local-sign-off-2026-12-30)).
+- **T3:** signed off locally at `6994fbc` after a bounded review. Not pushed or merged. The database and integration suites still have to pass in CI on the merged candidate ([sign-off](../architecture/architecture-transition-2026-12-08.md#t3-local-sign-off-2026-12-30)).
 - **H2** and the other known security findings are [release requirements](../architecture/architecture-transition-2026-12-08.md#release-requirements-carried-out-of-t3), not conditions for starting M4.
 - **Order:** the M4 foundation (spaces and membership) follows T3 directly. T4–T6 are postponed until something depends on them.
 
@@ -381,3 +381,28 @@ On the local branch `feat/m4-spaces-foundation`. Not pushed; CI on PostgreSQL 17
 - **Space settings (added afterwards):** the Owner can rename a space and change its currency until its first financial record (`PATCH /v1/spaces/{space_id}`, migration `e2a96f4c81d7`). The database keeps the currency lock permanently. **Unverified until run on PostgreSQL in CI:** the migration, row-level security, trigger and concurrency tests.
 - **Decided by the product owner (2026-12-30):** personal spaces may be renamed by their Owner. The first financial record is the first wallet (even with a zero opening balance), transaction, budget, savings goal or goal contribution; it locks the space's currency permanently. M5 and M6 must set the lock ([D2](../architecture/technical-decisions.md#d2-family-roles-approved), [`spaces`](../architecture/database-design.md#spaces)).
 - **Expected currency, also decided 2026-12-30:** every creation of a monetary object in M5 and M6 must send the currency the client last displayed and is refused with `409 currency-changed` if the space's currency differs, also after the currency is locked. Documentation only; nothing is implemented yet ([D2](../architecture/technical-decisions.md#d2-family-roles-approved), [`spaces`](../architecture/database-design.md#spaces)).
+
+## 2026-12-30 — M4 merged; M5 slice 1 (wallets and the currency gate) in draft PR #13
+
+- **M4 merged:** pull request #12 was merged into `main` as `7642216` with a merge commit. Its CI run passed on PostgreSQL 17 with PgBouncer and Mailpit: both M4 migrations from an empty database and stepwise (head `e2a96f4c81d7`), and 549 database and integration tests after each.
+- **M5 slice 1 is in draft pull request #13 (`feat/m5-wallets-foundation`), not merged.** CI passed on `02dec09`, its head on that day (run 52820100439, 2026-12-30): format, lint, strict types, the OpenAPI check and 831 unit tests; then on PostgreSQL 17 with PgBouncer and Mailpit all seven migrations from an empty database and stepwise (head `a9d4c3f17b62`), and 598 database and integration tests after each. The first run of the branch failed on one M4 test that compared the whole space response, which now carries `currency_locked`; the test was corrected in the second commit.
+- **Built:** wallets with an opening balance and date (`GET` and `POST /v1/spaces/{space_id}/wallets`, `GET` and `PATCH /v1/spaces/{space_id}/wallets/{wallet_id}`); the currency gate `app.lock_space_currency`, which every monetary creation passes; `currency_locked` on every space response and on the wallet list; audit entries for creating and editing a wallet.
+- **Currency gate:** `expected_primary_currency` is required. The gate locks the space row with `FOR NO KEY UPDATE`, refuses another currency with `409 currency-changed` (naming the current one) without writing anything, and sets `currency_locked_at` with the space's first wallet in the same transaction. It never changes the space `version`. A trigger refuses a wallet in a space whose currency is not locked, for every role.
+- **Balances:** derived by `app.wallet_balances` and never stored. Until transactions exist, a balance is the opening balance. A negative balance is allowed and reported as the warning `negative_balance`.
+- **Permissions (D2):** every member creates wallets; a Member renames the wallets they created; only the Owner changes an opening balance or its date, and edits any wallet. Enforced by the backend, row-level security and a trigger.
+- **Decided while implementing, for review:** `opening_date` is sent by the client (the user's own date), stored as entered and corrected only by the Owner, like the opening balance. The server compares it with no clock, because it does not know the user's time zone; whether a future date is refused, and the open question about records dated before it, are undecided. Wallet names need not be unique. The list is ordered by creation and marks no default wallet (D13 keeps that choice on the device).
+- **Currency precision (approved 2026-12-30):** `backend/app/currencies.py` is the one list of supported currencies and of the decimal places each has (ISO 4217: JPY none, EUR and USD two, KWD three). Every supported currency is listed explicitly and an unknown code has no default. An opening balance with more places than the space's currency is refused with `422`, on creation and on correction, and is never rounded. Places are counted by value (`10.50` is `10.5`). Transactions will use the same rule. Amounts are still stored as `NUMERIC(19,4)`; the database does not check the precision.
+- **Not built yet:** archiving wallets, categories, transactions, transfers, contributions and the member-readable activity history.
+
+## 2027-01-02 — M5 slice 1: one key sent to two spaces
+
+- **Verified by reading the code:** the request fingerprint covers the path as well as the body (`request_hash` in `backend/app/idempotency.py`), and `create_wallet` passes the space as the path. The same body sent to another space is therefore a different request. The key constraint `wallets_client_request_key` is per creator, not per space, and the lookup by key is per creator too, so the later request finds the first wallet, sees another fingerprint and gets `409 idempotency-key-reuse`. Its transaction rolls back, and with it the currency lock it took on its own space. No change to the implementation was needed.
+- **Tests added** to `backend/tests/integration/test_wallets_api.py`: the same key and body sent to two spaces of one creator, one after the other, at the same moment, and with the second request waiting while the first is uncommitted (committed, then rolled back). Exactly one wallet exists; the refused space keeps an unlocked currency and gains no audit entry; the refusal carries nothing of the other space's wallet.
+- **Verified in CI:** run 53272358676 on `e8d69f0` passed. 831 unit tests passed (2 skipped). On PostgreSQL 17 with PgBouncer, 603 database and integration tests passed after the migrations from an empty database and again after the stepwise path: the 598 of the earlier run and the five new tests.
+- **Still open:** a key whose first wallet is in a space the caller has since left. The lookup finds nothing readable and the request fails as a server error (`ReplayTargetUnavailable`), writing nothing. The answer is a product decision that has not been made.
+
+## 2027-01-02 — Commit identifiers re-issued
+
+- **What changed:** commit messages across the repository were corrected on 2027-01-02. Every commit from `06d79dd` onward on `main`, and every branch built on it, received a new identifier. File contents, authorship, dates and the order of commits are unchanged.
+- **References updated:** commit identifiers quoted in this changelog, the backend README, the technical decisions and the architecture transition document now name the current commits.
+- **CI records kept as recorded:** where an entry reports a CI run on a named commit of pull request #13 (`02dec09`, `e8d69f0`, `676d84d`), the identifier is the one the run was made on. Those runs tested the same contents as the current commits `245a1cd`, `cd09639` and `34c8f87`. Run numbers quoted for earlier merges likewise ran on the same contents under the earlier identifiers.

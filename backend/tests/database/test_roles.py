@@ -147,6 +147,15 @@ def test_runtime_role_holds_only_the_expected_grants(owner_engine: Engine) -> No
         "space_members": ("status", "joined_at", "ended_at", "ended_by"),
         "invitations": ("token_hash", "status", "responded_at", "accepted_profile_id"),
         "audit_log": (),
+        # M5 slice 1 (revision a9d4c3f17b62).
+        "wallets": (
+            "name",
+            "opening_balance",
+            "opening_date",
+            "updated_by",
+            "version",
+            "updated_at",
+        ),
     }
     app_functions = (
         "is_active_member(uuid)",
@@ -160,6 +169,8 @@ def test_runtime_role_holds_only_the_expected_grants(owner_engine: Engine) -> No
         "invitation_preview(uuid)",
         "register_profile(uuid)",
         "purge_unused_profiles(uuid[])",
+        "lock_space_currency(uuid,text)",
+        "wallet_balances(uuid)",
     )
     assert sorted(granted) == sorted(
         [

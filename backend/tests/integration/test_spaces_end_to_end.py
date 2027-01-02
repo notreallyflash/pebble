@@ -68,7 +68,8 @@ def test_from_registration_to_a_shared_family_space(people: People) -> None:
         assert created.status_code == 201, created.text
         assert created.json() | {"id": "", "created_at": ""} == {
             "id": "", "created_at": "", "type": "personal", "name": "Personal",
-            "primary_currency": currency, "role": "owner", "archived": False, "version": 1,
+            "primary_currency": currency, "currency_locked": False, "role": "owner",
+            "archived": False, "version": 1,
         }  # fmt: skip
         personal[person.id] = created.json()["id"]
 
