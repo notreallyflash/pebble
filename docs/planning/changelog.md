@@ -445,3 +445,16 @@ On the local branch `feat/m4-spaces-foundation`. Not pushed; CI on PostgreSQL 17
 - **Verified in CI:** run 53304743785 on `a4e4bc9` passed. Build job: the debug app builds and 39 unit tests pass. Journey job: the app's HTTP client and view models ran one journey against the real backend on a disposable PostgreSQL 17 and PgBouncer stack (sign in, personal space, wallet, expense, income, a repeated request, a refused entry, the overview, sign out) and it passed.
 - **Not verified:** the screens have not been run on a device or emulator. That remains to be done before the journey can be called working for a user.
 - **CI:** a second workflow, `.github/workflows/android.yml`, on standard hosted runners with no cache, artifacts, secrets or emulator. It also runs when the backend changes, because the journey checks the app against the backend as it is.
+
+## 2027-01-02 — Android: review of draft pull request #15
+
+- **Corrected:**
+  - Only a `4xx` answer is read as a refusal that wrote nothing. An answer that is neither a success nor a `4xx` (a `304` from a proxy, for example) was read as a refusal, which dropped the entry's request key; it now leaves the outcome unknown, like a `5xx`. Found by a new test.
+  - An answer the API never gives (a redirect, a captive portal's page, a body that is not the documented one) is a failed server instead of an exception that ends the app.
+  - An unsent entry and the last-used wallet now belong to one account. They survive a session the server ended, so the entry can still be sent under its key after signing in again; signing out, or another account signing in on the device, removes them. Before, an ended session removed an entry whose outcome was unknown.
+  - A Keystore that fails while the token is stored leaves the token in memory for the running app instead of ending the sign-in with an exception.
+- **The journey helper** (`infra/local/journey_server.py`) now starts only in GitHub Actions, only with `--disposable-database`, and only if the database holds no account. It adds no route and no setting, and serves the ordinary application on the loopback address. Unit tests cover the three conditions.
+- **Android Lint** now runs in CI and fails the build on an error.
+- **Verified in CI:** run 53316696994 on `843b0cb` passed. Build job: 51 unit tests passed and 1 was skipped (the journey, which runs in its own job); Lint reported 0 errors and 28 warnings (newer library versions available, two deliberate synchronous writes, one unused icon, no launcher icon because the approved logo is not installed). Journey job: passed against the backend with the request-key correction.
+- **Still not verified:** the screens on a device or emulator. The computer had 3.2 GB of memory free, which is not enough to build the app or start the emulator and keep 2.5 GB free; what a run needs is listed in [android/README.md](../../android/README.md#verifying-on-a-device).
+- **Known and left:** what is typed into a form and not yet sent is lost if the system ends the app in the background; dependency versions are pinned but there is no dependency lock or verification file; the Keystore store and the preference store run only on a device and have no test.

@@ -22,6 +22,7 @@ Rules the app follows:
 
 - **Money** is `BigDecimal` from the API's decimal strings to the screen and back. The device never adds up a balance: every balance on screen is the server's figure.
 - **One request per entry.** A form's `client_request_id` is made when the form opens and sent with every attempt. Before a transaction request leaves, the entry and its key are written to the device and removed only when the server has answered. After a lost answer, or if the app is closed first, the form returns with the same key, so saving again returns the first result instead of a second transaction ([idempotency contract](../docs/architecture/system-architecture.md#idempotency-contract)).
+- **An unsent entry belongs to its account.** It survives a session the server ended, so it can still be sent under its key after signing in again. Signing out, or another account signing in on the device, removes it. Only a `4xx` answer counts as a refusal that wrote nothing; no answer, a `5xx` and anything else unexpected leave the outcome unknown and keep the entry and its key.
 - **Default wallet** ([PRD](../docs/product/product-requirements.md#5-functional-requirements)): the only wallet, else the one last used in that space on this device, else the user chooses. Never an arbitrary one.
 - **Refusals** are shown from the server's problem details, at the field they concern where the problem type names one (`before-opening-date`, `future-date`, `category-archived`, `unknown-wallet`, `validation-error`).
 
@@ -53,14 +54,31 @@ The debug build talks to `http://10.0.2.2:8000`, which is the emulator's name fo
 
 Verified in CI ([workflow](../.github/workflows/android.yml)), on every pull request that touches `android/`, `backend/` or `infra/`:
 
-- **Build and unit tests.** The debug app compiles against the client generated from the current OpenAPI document. Unit tests cover money and dates, problem details, the HTTP client against a local mock server, and the wallet and entry forms (default wallet, when Save is allowed, one key per entry, an unsaved entry restored with its key, refusals shown at their field).
+- **Build, unit tests and Android Lint.** The debug app compiles against the client generated from the current OpenAPI document, and Lint errors fail the build. Unit tests cover money and dates, problem details, the HTTP client against a local mock server, and the wallet and entry forms (default wallet, when Save is allowed, one key per entry, an unsaved entry restored with its key, refusals shown at their field).
 - **Journey against the real backend** (`JourneyTest`). The job starts the backend on a disposable PostgreSQL 17 and PgBouncer stack with every migration applied and runs the app's own HTTP client and view models against it, with nothing faked: a wrong password is refused; sign in; the currency question and the personal space; an empty overview; a wallet opened with 1,000.00; an expense of 42.80 (balance 957.20); income of 3,200 (balance 4,157.20); the expense sent again under its key returns the first transaction and its balance of 957.20; an entry dated before the wallet opened is refused at the date; the overview shows the server's total and both entries, newest first; after signing out the old token is refused.
 
 Not verified:
 
 - **No run on a device or emulator.** The Compose screens have not been looked at on a phone, compared with the Figma frames on a device, or operated by hand. Layout, keyboard behaviour, fonts and the date picker are unverified until that is done. The journey above drives the view models, not the screens.
 - **The Keystore token store** runs only on a device and has no test.
-- Android Lint has not been run.
+- **State after the system ends the app in the background:** what was typed into a form and not yet sent is lost (the view models keep no saved state). An entry that was sent is kept, as above.
+
+## Verifying on a device
+
+Nothing below has been done yet. It needs a decision first, because the only local backend database is the existing `pebble-local` one, which would have to be started and migrated to the current revision.
+
+What a run needs:
+
+| Step | Memory it needs | Notes |
+|---|---|---|
+| Build the debug APK (`./gradlew assembleDebug`) | about 2.5 to 3 GB while it runs | The Gradle daemon is capped at 1.5 GB (`gradle.properties`); the Kotlin compiler runs beside it. `./gradlew --stop` afterwards gives the memory back |
+| Emulator (`Medium_Phone_API_36.0`, the one installed) | about 3 GB | Not needed with a phone connected over USB |
+| Backend (`dbctl.py up`, then `uvicorn`) | about 0.5 GB | PostgreSQL 17, PgBouncer and Mailpit in the `pebble-local` Compose project |
+
+With an emulator, the debug build already points at `http://10.0.2.2:8000`. With a phone over USB: build with `-Ppebble.apiBaseUrl=http://localhost:8000` and run `adb reverse tcp:8000 tcp:8000`, so the phone reaches the computer's backend without any network exposure.
+
+The account to sign in with has to exist and be verified; the app has no registration yet.
+
 
 ## Not built yet
 
