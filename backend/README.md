@@ -10,7 +10,7 @@ Python service: business rules, authorisation, validation, financial calculation
 | T2 | FastAPI application foundation (`app/`): settings, runtime engine and startup role guard, request transaction lifecycle, problem details, liveness health, idempotency and money helpers, committed OpenAPI document | Accepted (PR #10) |
 | T3 | First-party authentication with server-side sessions | Signed off locally at `6994fbc` (2026-12-30); B1 and B2 are in draft PR #11, B3 is not pushed; CI on the merged candidate still required |
 | M4 | Spaces and membership foundation: profiles, personal and family spaces, invitations, row-level security, audit entries | Merged (PR #12, `7642216`); CI passed on 2026-12-30 |
-| M5 slice 1 | Wallets with opening balances, the currency gate and derived balances | Draft PR #13 (`feat/m5-wallets-foundation`), not merged; CI passed on 2027-01-02 at `676d84d` (run 53274303902: 831 unit tests passed and 2 skipped; 603 database and integration tests passed on each migration path) |
+| M5 slice 1 | Wallets with opening balances, the currency gate and derived balances | Merged (PR #13, `6a869c7`); CI passed on 2027-01-02 |
 
 ## Contents
 

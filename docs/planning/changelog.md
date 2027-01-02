@@ -406,3 +406,9 @@ On the local branch `feat/m4-spaces-foundation`. Not pushed; CI on PostgreSQL 17
 - **What changed:** commit messages across the repository were corrected on 2027-01-02. Every commit from `06d79dd` onward on `main`, and every branch built on it, received a new identifier. File contents, authorship, dates and the order of commits are unchanged.
 - **References updated:** commit identifiers quoted in this changelog, the backend README, the technical decisions and the architecture transition document now name the current commits.
 - **CI records kept as recorded:** where an entry reports a CI run on a named commit of pull request #13 (`02dec09`, `e8d69f0`, `676d84d`), the identifier is the one the run was made on. Those runs tested the same contents as the current commits `245a1cd`, `cd09639` and `34c8f87`. Run numbers quoted for earlier merges likewise ran on the same contents under the earlier identifiers.
+
+## 2027-01-02 — M5 slice 1 merged
+
+- **Merged:** pull request #13 was merged into `main` as `6a869c7` with a merge commit. Wallets with opening balances, the currency gate and derived balances are now on `main`.
+- **CI on `main` after the merge:** run 53294347120 passed. 831 unit tests passed (2 skipped). On PostgreSQL 17 with PgBouncer, all seven migrations applied from an empty database and stepwise (head `a9d4c3f17b62`), and 603 database and integration tests passed after each.
+- **Next:** M5 slice 2 (categories, income and expense transactions, quick entry, recent transactions).
