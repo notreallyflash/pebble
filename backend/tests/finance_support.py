@@ -8,16 +8,19 @@ the API, and wait until PostgreSQL reports that it is waiting for the first.
 
 from __future__ import annotations
 
+import time
 import uuid
 from collections.abc import Callable, Iterator
+from concurrent.futures import Future
 from datetime import date
 from decimal import Decimal
 from typing import Any
 
 import pytest
-from sqlalchemy import Connection, text
+from sqlalchemy import Connection, Engine, text
 
 from app.finance import dates
+from app.finance.transactions import _LOCK_KEY, request_key_lock_name
 from app.idempotency import request_hash
 from tests.spaces_support import People, Person
 
@@ -99,6 +102,40 @@ def stored_hash(body: dict[str, Any], space_id: str) -> bytes:
         },
         path_params={"space_id": uuid.UUID(space_id)},
     )
+
+
+def lock_request_key(connection: Connection, person: Person, key: str) -> None:
+    """The first lock of a creation: the creator's request key, whatever the space."""
+    connection.execute(_LOCK_KEY, {"name": request_key_lock_name(person.id, uuid.UUID(key))})
+
+
+def wait_until_blocked_by(
+    owner: Engine, holder: Connection, pending: Future[Any], timeout: float = 10.0
+) -> None:
+    """Until some backend waits for a lock ``holder`` has, of any kind (a row, a
+    transaction, an advisory lock). ``pending`` is the request expected to wait: if it
+    answers instead, it did not wait, and the test fails with what it answered."""
+    pid = holder.execute(text("SELECT pg_catalog.pg_backend_pid()")).scalar_one()
+    deadline = time.monotonic() + timeout
+    with owner.connect() as connection:
+        while time.monotonic() < deadline:
+            if pending.done():
+                response = pending.result()
+                raise AssertionError(
+                    f"the request answered without waiting: {response.status_code} {response.text}"
+                )
+            waiting = connection.execute(
+                text(
+                    "SELECT count(*) FROM pg_catalog.pg_stat_activity AS a"
+                    " WHERE :pid = ANY (pg_catalog.pg_blocking_pids(a.pid))"
+                ),
+                {"pid": pid},
+            ).scalar_one()
+            if waiting:
+                return
+            connection.rollback()
+            time.sleep(0.01)
+    raise AssertionError(f"nothing started waiting for backend {pid}")
 
 
 def take_creation_locks(

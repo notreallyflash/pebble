@@ -6,6 +6,17 @@
   new statement; the wallet lock follows (C39, C54); only then come the checks of a first
   creation and the insert. A repeat therefore answers from what was stored, whatever changed
   since: an archived category or space, a moved opening date, a later calendar date.
+* **The key lock.** The key is the creator's across all of their spaces, and two spaces'
+  locks do not wait for each other. A request whose key is in use by a request that is still
+  open cannot see that request's row, and would be judged by the checks of its own space
+  (an unknown wallet, another currency, an archived space) before its insert could meet the
+  unique constraint. So a new key is locked first, for the creator and until the request
+  ends, and looked up again. Two requests with one key then run one after the other
+  wherever they are sent, and the second gets the answer the key has: the stored response,
+  or ``409 idempotency-key-reuse``. The lock is a transaction-level advisory lock, taken
+  before the space lock and outside any savepoint (C39, C56 keep their order: key, space,
+  wallet). It stores nothing and decides nothing: the unique constraint on
+  ``(created_by, client_request_id)`` stays the last safeguard (C53).
 * **One savepoint** holds the transaction, its audit entry and its receipt (C48). Both locks
   are taken before it (C56), so a lost idempotency race keeps them until the request ends.
 * **The receipt** keeps the wallet balance and the warnings of the first response. A repeat
@@ -70,6 +81,11 @@ _RECENT: Final = text(
     LIMIT :limit
     """  # noqa: S608
 )
+# The advisory lock on (creator, key). Two different keys that hash alike only wait for each
+# other; nothing is decided by the hash.
+_LOCK_KEY: Final = text(
+    "SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(:name, 0))"
+)
 _SPACE_CURRENCY: Final = text(
     "SELECT s.primary_currency::text FROM app.spaces AS s WHERE s.id = :space_id"
 )
@@ -130,6 +146,12 @@ def before_opening_date(opening_date: date) -> Problem:
     )
 
 
+def request_key_lock_name(caller: uuid.UUID, key: uuid.UUID) -> str:
+    """What the key lock is taken on. The creator is the verified caller, so one user's
+    keys never delay another user's requests."""
+    return f"pebble:transaction-key:{caller}:{key}"
+
+
 def list_recent(
     session: Session, space: SpaceAccess, *, limit: int = DEFAULT_PAGE_SIZE
 ) -> tuple[str, Sequence[Row[Any]]]:
@@ -183,9 +205,18 @@ def create_transaction(
     if existing is not None:
         return replay(existing, payload_hash)
 
+    # The key is new, or in use by a request that has not finished. Wait for that one, in
+    # whichever space it is, before anything of this space is checked or locked.
+    session.execute(_LOCK_KEY, {"name": request_key_lock_name(caller, key)})
+    existing = find_existing()
+    if existing is not None:
+        return replay(existing, payload_hash)
+
     # The space lock (C24, C51). It also refuses an archived space and another currency.
     require_expected_currency(session, space, expected_currency)
-    # The same request may have committed while this one waited for the lock.
+    # C53, step 4: the same request may have committed while this one waited for the space
+    # lock. With the key lock held it cannot have, but the step costs one read and does not
+    # depend on every writer taking the key lock.
     existing = find_existing()
     if existing is not None:
         return replay(existing, payload_hash)
