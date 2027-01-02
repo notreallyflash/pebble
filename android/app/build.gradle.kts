@@ -18,7 +18,7 @@ openApiGenerate {
     generatorName.set("kotlin")
     library.set("jvm-okhttp4")
     inputSpec.set(rootProject.file("../backend/openapi.json").absolutePath)
-    outputDir.set(generatedApi.map { it.asFile.absolutePath })
+    outputDir.set(generatedApi)
     packageName.set("com.notreallyflash.pebble.api")
     configOptions.set(
         mapOf(
