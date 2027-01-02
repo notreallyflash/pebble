@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date
+from decimal import Decimal
 from typing import Any
 
 import pytest
 from sqlalchemy import text
 
+from app.idempotency import request_hash
 from tests.auth_support import current_xid, wait_for_lock_wait_on
 from tests.spaces_support import People, Person, assert_problem
 
@@ -523,3 +526,155 @@ def test_a_rename_and_a_creation_wait_for_each_other_and_both_succeed(people: Pe
         2,
     )
     assert renamed.json()["currency_locked"] is True
+
+
+# ------------------------------------------------- one key, two spaces of one creator
+#
+# The key constraint is per creator, not per space, and the two spaces' locks do not wait
+# for each other. The request fingerprint includes the space, so the same body sent to
+# another space is a different request: the later one is refused as a reused key. It never
+# replays the other space's wallet and never fails as a server error.
+
+
+def _stored_hash(body: dict[str, Any], space_id: str) -> bytes:
+    """The fingerprint ``create_wallet`` stores for ``body`` sent to ``space_id``."""
+    return request_hash(
+        {
+            "name": body["name"],
+            "opening_balance": Decimal(body["opening_balance"]),
+            "opening_date": date.fromisoformat(body["opening_date"]),
+            "expected_primary_currency": body["expected_primary_currency"],
+        },
+        path_params={"space_id": uuid.UUID(space_id)},
+    )
+
+
+def _insert_wallet_as(connection: Any, person: Person, space_id: str, body: dict[str, Any]) -> str:
+    """What the first request does, in an open transaction: the gate, then the wallet with
+    its key and fingerprint."""
+    _as_member(connection, person)
+    held = connection.execute(
+        text("SELECT app.lock_space_currency(:id, :expected)"),
+        {"id": space_id, "expected": body["expected_primary_currency"]},
+    ).scalar_one()
+    assert held == body["expected_primary_currency"]
+    wallet_id = str(uuid.uuid4())
+    connection.execute(
+        text(
+            "INSERT INTO app.wallets (id, space_id, name, opening_balance, opening_date,"
+            " created_by, client_request_id, client_request_hash)"
+            " VALUES (:id, :space_id, :name, :opening_balance, :opening_date, :by, :key, :hash)"
+        ),
+        {
+            "id": wallet_id,
+            "space_id": space_id,
+            "name": body["name"],
+            "opening_balance": Decimal(body["opening_balance"]),
+            "opening_date": date.fromisoformat(body["opening_date"]),
+            "by": person.id,
+            "key": body["client_request_id"],
+            "hash": _stored_hash(body, space_id),
+        },
+    )
+    return wallet_id
+
+
+def test_the_fingerprint_of_a_wallet_request_includes_its_space(people: People) -> None:
+    alice = people.add("alice")
+    home_id, holiday_id = alice.family("Home"), alice.family("Holiday")
+    body = alice.wallet_body("Bank", "10")
+    assert _stored_hash(body, home_id) != _stored_hash(body, holiday_id)
+    assert _stored_hash(body, home_id) == _stored_hash(dict(body), home_id)
+
+
+def test_the_same_key_and_body_in_another_space_is_refused_one_after_the_other(
+    people: People,
+) -> None:
+    alice = people.add("alice")
+    home_id, holiday_id = alice.family("Home"), alice.family("Holiday")
+    body = alice.wallet_body("Bank", "10")
+    created = alice.post(f"/spaces/{home_id}/wallets", body)
+    assert created.status_code == 201, created.text
+    before = people.actions(holiday_id)
+
+    refused = alice.post(f"/spaces/{holiday_id}/wallets", body)
+    assert_problem(refused, 409, "idempotency-key-reuse")
+    assert created.json()["id"] not in refused.text  # nothing of the other space's wallet
+    assert (_wallet_count(people, home_id), _wallet_count(people, holiday_id)) == (1, 0)
+    assert _space_state(people, home_id) == ("EUR", True, 1)
+    assert _space_state(people, holiday_id) == ("EUR", False, 1)
+    assert people.actions(holiday_id) == before
+
+    # The first space still answers its own repeat, and the refusal is repeatable.
+    again = alice.post(f"/spaces/{home_id}/wallets", body)
+    assert (again.status_code, again.json()) == (200, created.json())
+    assert_problem(alice.post(f"/spaces/{holiday_id}/wallets", body), 409, "idempotency-key-reuse")
+    assert _space_state(people, holiday_id) == ("EUR", False, 1)
+
+
+def test_the_same_key_and_body_sent_to_two_spaces_at_once_creates_one_wallet(
+    people: People,
+) -> None:
+    alice = people.add("alice")
+    space_ids = [alice.family("Home"), alice.family("Holiday")]
+    body = alice.wallet_body("Bank", "10")
+    with ThreadPoolExecutor(2) as pool:
+        responses = list(
+            pool.map(lambda space_id: alice.post(f"/spaces/{space_id}/wallets", body), space_ids)
+        )
+    assert sorted(response.status_code for response in responses) == [201, 409]
+    (won,) = [i for i, response in enumerate(responses) if response.status_code == 201]
+    lost = 1 - won
+    assert_problem(responses[lost], 409, "idempotency-key-reuse")
+    assert responses[won].json()["space_id"] == space_ids[won]
+    assert responses[won].json()["id"] not in responses[lost].text
+    assert (_wallet_count(people, space_ids[won]), _wallet_count(people, space_ids[lost])) == (1, 0)
+    assert _space_state(people, space_ids[won]) == ("EUR", True, 1)
+    assert _space_state(people, space_ids[lost]) == ("EUR", False, 1)
+    assert people.actions(space_ids[lost]) == [("space", "create", "user")]
+
+
+def test_a_request_waiting_for_the_same_key_in_another_space_is_refused_when_that_commits(
+    people: People,
+) -> None:
+    """The first request holds its uncommitted wallet; the second, in another space, passes
+    its own gate, waits on the key, and is refused once the first commits."""
+    alice = people.add("alice")
+    home_id, holiday_id = alice.family("Home"), alice.family("Holiday")
+    body = alice.wallet_body("Bank", "10")
+    with ThreadPoolExecutor(1) as pool:
+        with people.owner.begin() as connection:
+            wallet_id = _insert_wallet_as(connection, alice, home_id, body)
+            pending = pool.submit(alice.post, f"/spaces/{holiday_id}/wallets", body)
+            wait_for_lock_wait_on(people.owner, current_xid(connection))
+        refused = pending.result()
+    assert_problem(refused, 409, "idempotency-key-reuse")
+    assert wallet_id not in refused.text
+    assert (_wallet_count(people, home_id), _wallet_count(people, holiday_id)) == (1, 0)
+    assert _space_state(people, home_id) == ("EUR", True, 1)
+    assert _space_state(people, holiday_id) == ("EUR", False, 1)
+    assert people.actions(holiday_id) == [("space", "create", "user")]
+
+    # The stored fingerprint is the application's own: the first space replays its wallet.
+    again = alice.post(f"/spaces/{home_id}/wallets", body)
+    assert (again.status_code, again.json()["id"]) == (200, wallet_id)
+    assert again.headers["Idempotent-Replayed"] == "true"
+
+
+def test_a_request_waiting_for_the_same_key_in_another_space_creates_when_that_rolls_back(
+    people: People,
+) -> None:
+    alice = people.add("alice")
+    home_id, holiday_id = alice.family("Home"), alice.family("Holiday")
+    body = alice.wallet_body("Bank", "10")
+    with ThreadPoolExecutor(1) as pool:
+        with people.owner.connect() as connection:
+            _insert_wallet_as(connection, alice, home_id, body)
+            pending = pool.submit(alice.post, f"/spaces/{holiday_id}/wallets", body)
+            wait_for_lock_wait_on(people.owner, current_xid(connection))
+            connection.rollback()
+        created = pending.result()
+    assert (created.status_code, created.json()["space_id"]) == (201, holiday_id)
+    assert (_wallet_count(people, home_id), _wallet_count(people, holiday_id)) == (0, 1)
+    assert _space_state(people, home_id) == ("EUR", False, 1)
+    assert _space_state(people, holiday_id) == ("EUR", True, 1)
