@@ -2,7 +2,7 @@
 
 Kotlin and Jetpack Compose Android app: the primary, full-featured client ([system architecture](../docs/architecture/system-architecture.md#android)).
 
-**Status:** first finance journey, in review. The app signs in, opens the personal space, and records money against the real API: wallets with balances, a new wallet, income and expense quick entry with category and wallet selection, and recent transactions. It builds and its unit tests pass in CI. It has **not yet been run on a device or emulator against a running backend**; see [What is not verified](#what-is-not-verified).
+**Status:** first finance journey, in review (draft pull request #15). The app signs in, opens the personal space, and records money against the real API: wallets with balances, a new wallet, income and expense quick entry with category and wallet selection, and recent transactions. It builds in CI, its unit tests pass, and its HTTP client and the logic behind every screen pass a journey against a real backend in CI. The screens themselves have **not yet been run on a device or emulator**; see [What is and is not verified](#what-is-and-is-not-verified).
 
 Application ID and namespace `com.notreallyflash.pebble`; minimum SDK 26 (approved 2026-12-07, [changelog](../docs/planning/changelog.md#2026-12-07--m4-decisions-approved-and-stage-a2-local-supabase)).
 
@@ -45,15 +45,22 @@ cd android
 ./gradlew assembleDebug testDebugUnitTest
 ```
 
-Requires JDK 17 and the Android SDK (platform 36). CI runs the same command on every pull request that touches `android/` or the OpenAPI document ([workflow](../.github/workflows/android.yml)).
+Requires JDK 17 and the Android SDK (platform 36). CI runs the same command. `JourneyTest` is skipped unless `PEBBLE_JOURNEY_URL`, `PEBBLE_JOURNEY_EMAIL` and `PEBBLE_JOURNEY_PASSWORD` name a backend and an account that has no personal space yet; CI provides one with `infra/local/journey_server.py`, which refuses to run anywhere else because it adds an account with a known password.
 
 The debug build talks to `http://10.0.2.2:8000`, which is the emulator's name for the computer it runs on; plain HTTP is allowed for that address in debug builds only. To use another backend: `./gradlew assembleDebug -Ppebble.apiBaseUrl=https://…`. To run the backend locally, see the [backend README](../backend/README.md). There is no hosted backend yet (transition phase T6).
 
-## What is not verified
+## What is and is not verified
 
-- **No run on a device or emulator.** The build and the unit tests pass; the screens have not been looked at on a phone, compared with the Figma frames on a device, or used against a running backend. Layout, keyboard behaviour, fonts and the date picker are unverified until that is done.
-- **The HTTP layer is tested against a local mock server** that answers in the documented shapes (`HttpBackendTest`), not against the real backend.
-- The Keystore token store runs only on a device and has no test.
+Verified in CI ([workflow](../.github/workflows/android.yml)), on every pull request that touches `android/`, `backend/` or `infra/`:
+
+- **Build and unit tests.** The debug app compiles against the client generated from the current OpenAPI document. Unit tests cover money and dates, problem details, the HTTP client against a local mock server, and the wallet and entry forms (default wallet, when Save is allowed, one key per entry, an unsaved entry restored with its key, refusals shown at their field).
+- **Journey against the real backend** (`JourneyTest`). The job starts the backend on a disposable PostgreSQL 17 and PgBouncer stack with every migration applied and runs the app's own HTTP client and view models against it, with nothing faked: a wrong password is refused; sign in; the currency question and the personal space; an empty overview; a wallet opened with 1,000.00; an expense of 42.80 (balance 957.20); income of 3,200 (balance 4,157.20); the expense sent again under its key returns the first transaction and its balance of 957.20; an entry dated before the wallet opened is refused at the date; the overview shows the server's total and both entries, newest first; after signing out the old token is refused.
+
+Not verified:
+
+- **No run on a device or emulator.** The Compose screens have not been looked at on a phone, compared with the Figma frames on a device, or operated by hand. Layout, keyboard behaviour, fonts and the date picker are unverified until that is done. The journey above drives the view models, not the screens.
+- **The Keystore token store** runs only on a device and has no test.
+- Android Lint has not been run.
 
 ## Not built yet
 

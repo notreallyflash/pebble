@@ -74,7 +74,7 @@ pebble/
 ├── infra/         # db/ (role bootstrap, pg_hba.conf), local/ (PgBouncer config, dbctl.py runner) (T1)
 ├── backend/       # Alembic (alembic.ini, migrations/) and tests/ (T1); FastAPI app/ and openapi.json (T2)
 ├── web/           # planned: Vite / React / TypeScript
-├── android/       # planned: Kotlin / Jetpack Compose
+├── android/       # Kotlin / Jetpack Compose: first finance journey (draft)
 ├── tests/         # cross-component tests, including isolation/ (structure only; suites planned)
 └── supabase/      # retired (stage A2 local Supabase); removed in transition phase T4
 ```
