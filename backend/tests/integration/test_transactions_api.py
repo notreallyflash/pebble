@@ -20,9 +20,11 @@ from tests.finance_support import (
     balance,
     insert_transaction_as,
     join,
+    lock_request_key,
     space_state,
     stored_hash,
     take_creation_locks,
+    wait_until_blocked_by,
     written,
 )
 from tests.spaces_support import People, Person, assert_problem
@@ -565,6 +567,149 @@ def test_a_request_waiting_for_the_same_key_in_another_space_creates_when_that_r
         created = pending.result()
     assert created.status_code == 201, created.text
     assert (home.written(), written(people, holiday_id)) == ((0, 0, 0), (1, 1, 1))
+
+
+# One request, as a client that repeats it to the wrong space would send it: the same key
+# and the same body, which names the first space's wallet and category. On its own the
+# second space refuses it for a reason of its own. Once the key is in use, by a finished
+# request or by one still open, the answer is the key's: 409 idempotency-key-reuse.
+#
+# (what the second space is, and what it answers while the key is free)
+SECOND_SPACES = [
+    ("no wallet", 422, "unknown-wallet"),
+    ("a wallet of its own", 422, "unknown-wallet"),
+    ("another currency", 409, "currency-changed"),
+    ("archived", 409, "space-archived"),
+]
+
+
+def _second_space(home: Home, kind: str) -> tuple[str, str]:
+    """A second space of the same creator, and the path of its transactions."""
+    alice = home.alice
+    space_id = alice.family("Holiday", "SEK" if kind == "another currency" else "EUR")
+    if kind == "a wallet of its own":
+        alice.wallet(space_id, "Trip", "50")
+    if kind == "archived":
+        archive_space(home.people, space_id, alice)
+    return space_id, f"/spaces/{space_id}/transactions"
+
+
+def _stored(people: People, space_id: str) -> tuple[Any, ...]:
+    """Everything a creation could leave in a space: its currency lock and version, its
+    transactions and receipts, and its audit entries."""
+    return space_state(people, space_id), written(people, space_id), people.actions(space_id)
+
+
+@pytest.mark.parametrize(("kind", "status", "slug"), SECOND_SPACES)
+def test_one_request_sent_to_two_spaces_one_after_the_other(
+    people: People, kind: str, status: int, slug: str
+) -> None:
+    home = Home(people)
+    other_id, other_path = _second_space(home, kind)
+    body = home.body("30")
+    before = _stored(people, other_id)
+
+    # While the key is free the second space gives its own refusal, and takes no key.
+    assert_problem(home.alice.post(other_path, body), status, slug)
+    assert _stored(people, other_id) == before
+    created = home.alice.post(home.path, body)
+    assert created.status_code == 201, created.text
+
+    # Once it is used, the key is what is refused.
+    refused = home.alice.post(other_path, body)
+    assert_problem(refused, 409, "idempotency-key-reuse")
+    assert created.json()["transaction"]["id"] not in refused.text
+    assert _stored(people, other_id) == before
+    assert home.written() == (1, 1, 1)
+
+
+@pytest.mark.parametrize(("kind", "status", "slug"), SECOND_SPACES)
+def test_one_request_sent_to_two_spaces_at_once(
+    people: People, kind: str, status: int, slug: str
+) -> None:
+    home = Home(people)
+    other_id, other_path = _second_space(home, kind)
+    body = home.body("30")
+    before = _stored(people, other_id)
+    with ThreadPoolExecutor(2) as pool:
+        created, other = pool.map(home.alice.post, [home.path, other_path], [body, body])
+    assert created.status_code == 201, created.text
+    # Either the second space was answered before the key was in use, or it lost the key.
+    # There is no third answer, and whichever it was, nothing was written there.
+    answer = (other.status_code, other.json()["type"].rsplit(":", 1)[-1])
+    assert answer in {(status, slug), (409, "idempotency-key-reuse")}, other.text
+    assert created.json()["transaction"]["id"] not in other.text
+    assert _stored(people, other_id) == before
+    assert home.written() == (1, 1, 1)
+
+
+@pytest.mark.parametrize(("kind", "status", "slug"), SECOND_SPACES)
+def test_a_request_waits_for_its_key_in_another_space_and_is_refused_when_that_commits(
+    people: People, kind: str, status: int, slug: str
+) -> None:
+    """The first request is still open, so its row is invisible to the second. The second
+    must wait for it instead of answering with a refusal of its own space."""
+    home = Home(people)
+    other_id, other_path = _second_space(home, kind)
+    body = home.body("30")
+    before = _stored(people, other_id)
+    with ThreadPoolExecutor(1) as pool:
+        with people.owner.begin() as connection:
+            lock_request_key(connection, home.alice, body["client_request_id"])
+            transaction_id = insert_transaction_as(connection, home.alice, home.space_id, body)
+            pending = pool.submit(home.alice.post, other_path, body)
+            wait_until_blocked_by(people.owner, connection, pending)
+        refused = pending.result()
+    assert_problem(refused, 409, "idempotency-key-reuse")
+    assert transaction_id not in refused.text
+    assert "wallet_balance" not in refused.text
+    # Nothing of the losing request stayed: no transaction, receipt or audit entry, and a
+    # currency that was not locked is still not locked.
+    assert _stored(people, other_id) == before
+    assert home.written()[:2] == (1, 1)
+
+
+@pytest.mark.parametrize(("kind", "status", "slug"), SECOND_SPACES)
+def test_a_request_waits_for_its_key_in_another_space_and_is_judged_alone_when_that_rolls_back(
+    people: People, kind: str, status: int, slug: str
+) -> None:
+    home = Home(people)
+    other_id, other_path = _second_space(home, kind)
+    body = home.body("30")
+    before = _stored(people, other_id)
+    with ThreadPoolExecutor(1) as pool:
+        with people.owner.connect() as connection:
+            lock_request_key(connection, home.alice, body["client_request_id"])
+            insert_transaction_as(connection, home.alice, home.space_id, body)
+            pending = pool.submit(home.alice.post, other_path, body)
+            wait_until_blocked_by(people.owner, connection, pending)
+            connection.rollback()
+        answered = pending.result()
+    # The key was never used, so the second space answers for itself.
+    assert_problem(answered, status, slug)
+    assert _stored(people, other_id) == before
+    assert home.written() == (0, 0, 0)
+    # And the key is still free for the space the request was meant for.
+    created = home.alice.post(home.path, body)
+    assert created.status_code == 201, created.text
+    assert "Idempotent-Replayed" not in created.headers
+
+
+def test_the_key_of_one_creator_never_delays_another_creator(people: People) -> None:
+    home = Home(people)
+    bob = people.add("bob")
+    bob_space = bob.family("Flat", "EUR")
+    bob_wallet = str(bob.wallet(bob_space, "Cash", "20")["id"])
+    first = home.body("30")
+    second = bob.transaction_body(bob_wallet, bob.category(bob_space, "groceries"), "5")
+    second["client_request_id"] = first["client_request_id"]
+    with people.owner.begin() as connection:
+        lock_request_key(connection, home.alice, first["client_request_id"])
+        insert_transaction_as(connection, home.alice, home.space_id, first)
+        # Answered while the first is still open: a wait would end in a lock timeout.
+        created = bob.post(f"/spaces/{bob_space}/transactions", second)
+        assert created.status_code == 201, created.text
+    assert (home.written()[:2], written(people, bob_space)) == ((1, 1), (1, 1, 1))
 
 
 # ------------------------------------------------------------- locking (two connections)
