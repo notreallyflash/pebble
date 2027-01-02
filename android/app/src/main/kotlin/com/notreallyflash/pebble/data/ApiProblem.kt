@@ -64,10 +64,12 @@ data class ApiProblem(
 
         /** Reads a refusal from the status and the response body, which may be anything. */
         fun fromResponse(status: Int, body: String?): ApiProblem {
-            val kind = when {
-                status == 401 -> Kind.SIGNED_OUT
-                status >= 500 -> Kind.SERVER
-                else -> Kind.REFUSED
+            // Only a 4xx is the server saying no. Anything else that is not a success (a
+            // 5xx, or a 1xx or 3xx the API never sends) leaves the outcome unknown.
+            val kind = when (status) {
+                401 -> Kind.SIGNED_OUT
+                in 400..499 -> Kind.REFUSED
+                else -> Kind.SERVER
             }
             val document = body?.let(::parse) ?: return ApiProblem(kind, status)
             return ApiProblem(

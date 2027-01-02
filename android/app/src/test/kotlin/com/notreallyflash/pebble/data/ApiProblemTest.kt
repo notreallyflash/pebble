@@ -51,4 +51,20 @@ class ApiProblemTest {
         assertTrue(ApiProblem.network().outcomeUnknown)
         assertEquals("fallback", ApiProblem.fromResponse(400, "[1,2]").message("fallback"))
     }
+
+    @Test
+    fun `only a 4xx means the server refused and wrote nothing`() {
+        for (status in listOf(400, 403, 404, 409, 422, 429)) {
+            val problem = ApiProblem.fromResponse(status, null)
+            assertEquals(status.toString(), ApiProblem.Kind.REFUSED, problem.kind)
+            assertFalse(problem.outcomeUnknown)
+        }
+        // Not a success and not a refusal: the request may have been carried out, so the
+        // app must send it again under the same key, never drop its key.
+        for (status in listOf(100, 304, 500, 502, 503, 504, 599)) {
+            val problem = ApiProblem.fromResponse(status, null)
+            assertEquals(status.toString(), ApiProblem.Kind.SERVER, problem.kind)
+            assertTrue(problem.outcomeUnknown)
+        }
+    }
 }
